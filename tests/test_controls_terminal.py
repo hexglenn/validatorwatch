@@ -161,7 +161,7 @@ def test_down_highlights_only_neutral_terminal_cells():
         assert watch.display_level(level, "crit") == level
 
 
-def test_round_digits_and_ascii_fallback():
+def test_segment_digits_and_ascii_fallback():
     for value in ("0:23", "100", "99.1", "4567", "89", "1234567"):
         for width, height in ((32, 5), (60, 10)):
             rows = watch.big_digits(value, width, height)

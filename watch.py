@@ -192,29 +192,29 @@ DIGITS = {
 }
 
 
-# Ten scanlines give curves a finer edge. Pack two into each terminal
-# row on shorter displays. Narrow punctuation leaves room for long timers.
-ROUND_DIGITS = {
-    "0": (28,62,99,99,99,99,99,99,62,28),
-    "1": (12,28,60,12,12,12,12,12,63,63),
-    "2": (62,127,99,3,6,12,24,48,127,127),
-    "3": (62,127,3,6,28,30,3,99,127,62),
-    "4": (6,14,30,54,102,102,127,127,6,6),
-    "5": (127,127,96,124,126,3,3,99,127,62),
-    "6": (14,30,48,96,124,126,99,99,62,28),
-    "7": (127,127,3,6,12,12,24,24,48,48),
-    "8": (28,62,99,99,62,62,99,99,62,28),
-    "9": (28,62,99,99,63,31,3,6,60,56),
-    ":": (0,0,3,3,0,0,3,3,0,0),
-    ".": (0,0,0,0,0,0,0,0,3,3),
-    "-": (0,0,0,0,62,62,0,0,0,0),
+# Thin, square strokes with a gap between vertical segments. Each bit
+# is one column. Short displays pack two scanlines into one UTF-8 cell.
+SEGMENTS = {
+    "0": (31,17,17,17,0,17,17,17,31,0),
+    "1": (4,12,4,4,0,4,4,4,14,0),
+    "2": (31,1,1,1,31,16,16,16,31,0),
+    "3": (31,1,1,1,15,1,1,1,31,0),
+    "4": (17,17,17,17,31,1,1,1,1,0),
+    "5": (31,16,16,16,31,1,1,1,31,0),
+    "6": (31,16,16,16,31,17,17,17,31,0),
+    "7": (31,1,1,1,0,1,1,1,1,0),
+    "8": (31,17,17,17,31,17,17,17,31,0),
+    "9": (31,17,17,17,31,1,1,1,31,0),
+    ":": (0,0,1,0,0,0,1,0,0,0),
+    ".": (0,0,0,0,0,0,0,0,1,0),
+    "-": (0,0,0,0,31,0,0,0,0,0),
 }
 
 
 def big_digits(value, width, height, half_blocks=True):
-    if value and all(c in ROUND_DIGITS for c in value):
-        widths = [2 if c in ":." else 7 for c in value]
-        span = sum(widths) + len(value) - 1
+    if value and all(c in SEGMENTS for c in value):
+        widths = [1 if c in ":." else 5 for c in value]
+        span = sum(widths) + 2 * (len(value) - 1)
         if span <= width and (height >= 10 or half_blocks):
             step = 1 if height >= 10 else 2
             scale = 2 if step == 1 and span * 2 <= width else 1
@@ -222,12 +222,12 @@ def big_digits(value, width, height, half_blocks=True):
             for y in range(0, 10, step):
                 parts = []
                 for c, size in zip(value, widths):
-                    top, bottom = ROUND_DIGITS[c][y], ROUND_DIGITS[c][y+step-1]
+                    top, bottom = SEGMENTS[c][y], SEGMENTS[c][y+step-1]
                     # Keep internal markers ASCII through the log sanitizer.
                     parts.append("".join(" _^#"[(2 if top & (1 << i) else 0) |
                                                  (1 if bottom & (1 << i) else 0)] * scale
                                          for i in reversed(range(size))))
-                rows.append((" " * scale).join(parts))
+                rows.append(("  " * scale).join(parts))
             return rows
     # Compact fallback for long values and ASCII-only terminals.
     if any(ch not in DIGITS for ch in value) or len(value)*4-1 > width:
