@@ -576,24 +576,27 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=default_port())
     parser.add_argument("--once", action="store_true", help="Print one snapshot and exit")
-    parser.add_argument("--show", action="store_true", help="Include addresses, counts and balances")
+    visibility = parser.add_mutually_exclusive_group()
+    visibility.add_argument("--private", action="store_true", help="Hide addresses, counts, balances and logs")
+    visibility.add_argument("--show", dest="private", action="store_false", help="Show details (default)")
+    parser.set_defaults(private=False)
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("Invalid port")
     if args.once or not (sys.stdout.isatty() and sys.stdin.isatty()):
         try:
-            data = fetch(args.port, not args.show)
+            data = fetch(args.port, args.private)
         except Exception:
             sys.exit(f"Cannot read ValidatorWatch on 127.0.0.1:{args.port}")
         print("ValidatorWatch |", clean(data["summary"].get("title", "-")), clean(data.get("generated_at", "")))
-        for title, rows in pages(data, not args.show, shutil.get_terminal_size().columns, 100000, columns=False):
+        for title, rows in pages(data, args.private, shutil.get_terminal_size().columns, 100000, columns=False):
             print("==", title, "==")
             for line, _ in rows:
                 print(line)
         return
     import curses
     try:
-        curses.wrapper(interactive, args.port, not args.show)
+        curses.wrapper(interactive, args.port, args.private)
     except KeyboardInterrupt:
         pass
     except curses.error:

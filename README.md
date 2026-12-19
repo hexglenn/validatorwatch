@@ -42,7 +42,7 @@ Use the up and down buttons beside any section heading to arrange the dashboard.
 
 ## Terminal dashboard
 
-For a single validator client, a private terminal at least **114 columns by 34 rows** opens a nine-card dashboard. The three oversized readings show scheduled validators, elapsed time since the last attestation and inclusion percentage. The slim segmented numbers use colored cells and UTF-8 half blocks, with compact digits for narrow cards or ASCII terminals. SSH leaves font size under your terminal’s control. In Windows Terminal, use **Ctrl + Plus** to enlarge all text.
+For a single validator client, a terminal at least **114 columns by 34 rows** opens a nine-card dashboard. The three oversized readings show scheduled validators, elapsed time since the last attestation and inclusion percentage. The slim segmented numbers use colored cells and UTF-8 half blocks, with compact digits for narrow cards or ASCII terminals. SSH leaves font size under your terminal’s control. In Windows Terminal, use **Ctrl + Plus** to enlarge all text.
 
 ![Large terminal dashboard with colored cards and oversized counters, sample data](terminal-dashboard.png)
 
@@ -54,7 +54,7 @@ When the overall status is **Down**, panel outlines and primary text turn red on
 
 </details>
 
-Press **D** to switch between the dashboard and details. Showing private information opens details. Smaller windows and multiple validator clients use the compact view to keep individual readings visible.
+Press **D** to switch between the dashboard and details. Smaller windows and multiple validator clients use the compact view to keep individual readings visible.
 
 The client combines overview and validator details side by side when they fit, stacks them in a tall terminal, and uses extra pages only as needed. These previews use sample data. Press **P** to show or hide personal details. Colors depend on your terminal theme.
 
@@ -84,7 +84,7 @@ Over SSH, log in normally and type `validatorwatch`. The dashboard uses the remo
 ssh -t user@validator-host '~/.local/bin/validatorwatch'
 ```
 
-The terminal uses the running dashboard’s loopback API and the port from the checkout’s `.env`. Use `--port 8090` to override it. Each refresh takes a new reading about every ten seconds. The display wraps and paginates on resize. Overview comes first, followed by validator duties and earnings. Private mode is on by default.
+The terminal uses the running dashboard’s loopback API and the port from the checkout’s `.env`. Use `--port 8090` to override it. Each refresh takes a new reading about every ten seconds. The display wraps and paginates on resize. Overview comes first, followed by validator duties and earnings. Details are visible by default. Press **P** to toggle privacy or launch with `validatorwatch --private`.
 
 | Key | Action |
 | --- | --- |
@@ -95,7 +95,7 @@ The terminal uses the running dashboard’s loopback API and the port from the c
 | r | Refresh |
 | q, Escape or Ctrl+C | Quit |
 
-Use `validatorwatch --once` for a plain ASCII snapshot. Piping the command also selects this mode. Add `--show` only if the output can safely contain personal information. Terminal monitoring is read-only. Use the web dashboard for operations.
+Use `validatorwatch --once` for a plain ASCII snapshot. Piping the command also selects this mode. Snapshots also show personal details by default. Use `validatorwatch --once --private` before sharing output. Terminal monitoring is read-only. Use the web dashboard for operations.
 
 ## Configuration
 

@@ -180,3 +180,16 @@ def test_terminal_private_amounts_and_matching_totals():
     assert "PLS" not in str(watch.dashboard_lines(data, 132, 41, 100))
     data["containers"]["fleet"]["expected"] = 26
     assert "25/26" in str(list(watch.sections(data, False)))
+
+
+@pytest.mark.parametrize("flags,hidden", [([],False), (["--private"],True), (["--show"],False)])
+def test_terminal_visibility(monkeypatch, flags, hidden):
+    import sys
+    calls = []
+    monkeypatch.setattr(sys, "argv", ["validatorwatch", "--once", *flags])
+    def fetch(port, private):
+        calls.append(private)
+        return dict(summary={}, containers={})
+    monkeypatch.setattr(watch, "fetch", fetch)
+    watch.main()
+    assert calls == [hidden]

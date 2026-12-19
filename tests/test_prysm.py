@@ -189,3 +189,30 @@ def test_launch_bands_and_vote_notices():
                   prysm=dict(epochs=16, count=1, votes={"Inclusion":76, "Source":90}))]
     result = build_summary({}, {"fleet":fleet(cards)}, {}, {})
     assert result["level"] == "notice" and len(result["vote_notices"]) == 2
+
+
+def test_docker_startup_and_recovery_read_schedules_immediately(monkeypatch):
+    from app.collectors import prysm
+    monkeypatch.setattr(prysm, "_CACHE", {})
+    monkeypatch.setattr(prysm.time, "time", lambda: 1735689605)
+    def unavailable():
+        raise OSError("metrics unavailable")
+    monkeypatch.setattr(prysm, "local_statuses", unavailable)
+    class Validator:
+        id = "startup"
+        response = b"2025-01-01T00:00:00Z Schedule for epoch 10 attesterCount=25"
+        def logs(self, **opts):
+            if "since" in opts and opts["since"] <= 0:
+                raise ValueError("invalid Docker since")
+            if self.response is None:
+                raise OSError("temporary Docker error")
+            return self.response
+    client = Validator()
+    assert prysm.collect(client, None)["count"] == 25
+    client.id = "retry"
+    client.response = None
+    assert prysm.collect(client, None).get("count") is None
+    client.response = b""
+    assert prysm.collect(client, None)["count"] is None
+    client.response = Validator.response
+    assert prysm.collect(client, None)["count"] == 25

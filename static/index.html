@@ -84,7 +84,7 @@
         <article class="card" :data-level="countLevel()">
           <p class="label">Scheduled attesters</p>
           <p class="figure" :class="levelClass(countLevel())" x-text="hidden ? 'Hidden' : fleet().count == null ? '—' : fleet().count + (fleet().expected && fleet().expected !== fleet().count ? '/' + fleet().expected : '')"></p>
-          <p class="hint" x-show="!hidden" x-text="fleet().count == null ? 'No recent schedule' : fleet().expected && fleet().expected !== fleet().count ? 'Scheduled / ' + fleet().basis : 'Latest Prysm schedule'"></p>
+          <p class="hint" x-show="!hidden" x-text="!data && loading ? 'Reading validator logs…' : fleet().count == null ? 'No recent schedule' : fleet().expected && fleet().expected !== fleet().count ? 'Scheduled / ' + fleet().basis : 'Latest Prysm schedule'"></p>
           <p class="hint" x-show="fleet().accounts?.total" x-text="accountLine()"></p>
         </article>
         <article class="card" :data-level="host().maintenance?.reboot ? 'notice' : host().maintenance?.updates ? 'warn' : 'unknown'">

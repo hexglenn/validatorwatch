@@ -360,7 +360,10 @@ def collect(container, started, recent=None, tail=()):
                     or any(slot not in result.get("proposals", {}) for slot in observation["proposals"])):
                 changed = True
                 break
-    if 0 <= now - checked < 60 and pending <= 0 and not changed:
+    # Do not cache an empty schedule for a minute. A new schedule may
+    # already have scrolled past the short tail by the next dashboard poll.
+    if (result.get("count") is not None and 0 <= now - checked < 60
+            and pending <= 0 and not changed):
         result = with_submission(result)
         _CACHE[key] = checked, result, history
         return result
@@ -368,8 +371,10 @@ def collect(container, started, recent=None, tail=()):
     try:
         # Re-scan retained history after a monitoring gap or failed Docker read.
         recover = not checked or now - checked > 3 * EPOCH or result.get("_retry")
-        since = 0 if recover else max(int(now - 3 * EPOCH), int(minimum))
-        raw = container.logs(since=since, tail=20000, timestamps=True)
+        # Docker SDK rejects a zero Unix timestamp. Omit since entirely
+        # on startup and recovery so the bounded retained tail is readable.
+        options = {} if recover else {"since": max(1, int(now - 3 * EPOCH), int(minimum))}
+        raw = container.logs(tail=20000, timestamps=True, **options)
         lines = raw.decode(errors="replace").splitlines()
         first, events = retained_events(lines, now) if recover else (None, {})
         scanned = last_submission(lines)
@@ -379,16 +384,19 @@ def collect(container, started, recent=None, tail=()):
         result = parse(lines, history)
         result["_first"] = first or scanned
         result["_events"] = events
-        if result.get("count") is not None and "," not in os.getenv("CONTAINER_VALIDATOR", ""):
+    except Exception:
+        result = {"_retry": True}
+    if result.get("count") is not None and "," not in os.getenv("CONTAINER_VALIDATOR", ""):
+        # An unavailable optional metrics endpoint must not erase log evidence.
+        try:
             statuses = local_statuses()
             if statuses.get("assigned") == result["count"]:
                 epoch = result["epoch"]
                 slots = statuses.pop("proposal_slots", [])
                 result["proposal_slots"] = [s for s in slots if s // 32 == epoch]
                 result["accounts"] = statuses
-    except Exception:
-        # Metrics failures must not suppress container status or the ordinary log tail.
-        result = {"_retry": True}
+        except Exception:
+            pass
     if len(_CACHE) > 64:
         _CACHE.clear()
     result = with_submission(result, scanned)
