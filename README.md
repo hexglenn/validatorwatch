@@ -123,7 +123,7 @@ Use **Light** or **Dark** to switch themes. **Hide info** requests a redacted sn
 
 The scheduled count comes from Prysm’s latest epoch schedule. With one validator client the dashboard checks local Prysm metrics on port 8081. When the active and exiting counts match the schedule, it shows scheduled / reported keys and separates pending, deposited and unknown keys. A missing or inconsistent reading leaves only the scheduled count. Set `EXPECTED_VALIDATORS` in `.env` to override the denominator, including for multiple clients. Assigned duties alone cannot confirm that each validator signed.
 
-The banner shows **Healthy**, **Notice**, **Warning**, **Down** or **Unknown**. A host reboot request produces a lime-green **Notice**. Cumulative inclusion, source, target or head rates at or below 90% produce warnings. A critical condition takes priority. The System card shows the Linux distribution detected from the host’s os-release file. The updates card uses the distribution name when available and falls back to **System updates**. Pending counts require a compatible update-notifier cache. A dash means no count was available.
+The banner shows **Healthy**, **Notice**, **Warning**, **Down** or **Unknown**. A host reboot request produces a lime-green **Notice**. Cumulative source, target or head rates at or below 90% produce notices. A critical condition takes priority. The System card shows the Linux distribution detected from the host’s os-release file. The updates card uses the distribution name when available and falls back to **System updates**. Pending counts require a compatible update-notifier cache. A dash means no count was available.
 
 **Net balance since launch** can fall when rewards are withdrawn. Daily voting rewards and APY use only attestation rewards minus penalties from complete recent epochs. These estimates exclude proposals, sync committees, execution fees and MEV. A dash means unavailable. See [calculation details](docs/TECHNICAL.md#pulsechain-readings).
 
@@ -141,7 +141,17 @@ Each address gets an estimated time remaining and target date after one hour of 
 
 Docker Compose enables background sampling even while the browser is closed. Open the dashboard to see brief celebrations for newly detected proposer selections and sync committee membership. Reduced motion settings are respected.
 
-- **Last attestation** counts up every second from the latest submission logged by that client. It resets on the next refresh that sees a newer submission. Green means the client is within its expected window. When Prysm logs an upcoming attester duty, yellow starts 30 seconds after that slot and red starts 90 seconds after it. Otherwise a conservative estimate uses the scheduled validator count. The dashboard shows the current thresholds. Color and alerts update with each reading. A late submission raises a top warning and a new submission clears the gap. Missing logs can also trigger this warning. The timer alone cannot prove inclusion or the health of every key.
+Cumulative inclusion uses completed epochs since validator launch, falling back to full 320-second intervals of container uptime if the epoch count is missing. Intermediate readings are Notices. Unknown sample size suppresses inclusion alerts.
+
+| Completed epochs | Warning | Healthy |
+| --- | --- | --- |
+| 0–5 | Suppressed | Warming up |
+| 6–21 | <75% | >85% |
+| 22–66 | <90% | >95% |
+| 67–269 | <96% | >98% |
+| 270+ | <98% | ≥99% |
+
+- **Last attestation** counts up every second from the latest submission logged by that client. It resets on the next refresh that sees a newer submission. Green means the client is within its expected window. When Prysm logs an upcoming attester duty, yellow starts 30 seconds after that slot and red starts 90 seconds after it. Otherwise a conservative estimate uses the scheduled validator count. Only the alert timing uses this estimate. Until a submission is logged for this launch, no elapsed time is shown. Color and alerts update with each reading. A late submission raises a top warning and a new submission clears the gap. Missing logs can also trigger this warning. The timer alone cannot prove inclusion or the health of every key.
 - **Missed attestations** shows exact misses in complete observed epochs over the last 24 hours. Expand recent misses for the epoch breakdown. Gaps in monitoring or incomplete logs can reduce coverage.
 - **Block proposals** tracks scheduled, submitted and explicitly failed proposals across all retained history. Submission alone cannot prove the block was accepted. **Sync committee** shows current membership, all observed periods and total memberships. It needs per-account Prysm metrics. Removing the data volume loses this history. Previously expired events cannot be restored. Times show when ValidatorWatch first observed each event.
 - **Disk free** estimates time remaining from up to seven days of readings. It needs at least 24 hours of data and warns when a disk could fill within 14 days. Large downloads or cleanup can temporarily skew the trend.
@@ -195,7 +205,9 @@ ssh -N -L 127.0.0.1:18090:127.0.0.1:8090 user@validator-host
 
 Visit [the forwarded dashboard](http://127.0.0.1:18090). On the updates card, choose **Restart host**, enter the code and confirm.
 
-The helper checks all three clients again, stops validator, beacon and geth in order, and requests a reboot. It keeps containers and images intact. Reconnect after boot and verify container status, peers, sync and new attestations. Docker restarts clients independently and does not guarantee readiness or startup order. See the [recovery notes](docs/TECHNICAL.md#reboot-helper).
+After upgrading an existing installation, run `sudo bash ops/enable-reboot.sh` from the project directory to refresh the host helper and register the current containers. This keeps the existing code and LAN configuration.
+
+A confirmed reboot sets missing `always` policies and verifies all three before shutdown. It stops running clients in validator, beacon, geth order and skips exited clients. Docker will also try to start previously stopped clients at boot. Verify these keys are not signing elsewhere before confirming. It keeps containers and images intact. Reconnect after boot and verify container status, peers, sync and new attestations. Docker restarts clients independently and does not guarantee readiness or startup order. See the [recovery notes](docs/TECHNICAL.md#reboot-helper).
 
 ## Optional MEV-Boost
 

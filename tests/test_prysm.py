@@ -17,7 +17,7 @@ def test_counts_and_thresholds(monkeypatch):
     assert fleet(cards)["expected"] is None
     monkeypatch.setenv("EXPECTED_VALIDATORS", "2555")
     summary = build_summary({"maintenance": {"reboot": True}}, {"fleet": fleet(cards)}, {}, {})
-    assert len(summary["alerts"]) == 4 and summary["level"] == "warn"
+    assert len(summary["alerts"]) == 5 and summary["level"] == "warn"
     assert "1234 of 2555" in str(summary["alerts"])
     assert "90%" in str(summary["alerts"]) and "87%" in str(summary["alerts"])
 
@@ -184,3 +184,17 @@ def test_count_based_attestation_thresholds_and_startup():
     assert attestation_health({}, 1150, 1000, 25)["level"] == "warn"
     assert attestation_health({}, 1300, 1000, 25)["level"] == "crit"
     assert attestation_health({}, 1300, 1000, 0)["level"] == "unknown"
+
+
+def test_launch_bands_and_vote_notices():
+    from app.collectors.prysm import vote_level
+    for n in (None, 0, 5):
+        assert vote_level("Inclusion", 40, n) == "unknown"
+    for n, floor, healthy in [(6,75,86),(21,75,86),(22,90,96),(67,96,99),(270,98,99)]:
+        assert vote_level("Inclusion", floor - .1, n) == "warn"
+        assert vote_level("Inclusion", floor, n) == "notice"
+        assert vote_level("Inclusion", healthy, n) == "ok"
+    cards = [dict(role="validator", running=True, title="Validator",
+                  prysm=dict(epochs=16, count=1, votes={"Inclusion":76, "Source":90}))]
+    result = build_summary({}, {"fleet":fleet(cards)}, {}, {})
+    assert result["level"] == "notice" and len(result["vote_notices"]) == 2

@@ -284,6 +284,10 @@ def build_summary(host: dict, containers: dict, network: dict, chain: dict) -> d
         levels.append(WARN)
 
     # Keep actionable faults ahead of the lower-priority maintenance notice.
+    vote_notices = containers.get("fleet", {}).get("vote_notices", [])
+    if vote_notices:
+        alerts.extend(vote_notices)
+        levels.append(NOTICE)
     reboot_notice = None
     if host.get("maintenance", {}).get("reboot"):
         name = host.get("os", {}).get("name") or "Host"
@@ -308,6 +312,8 @@ def build_summary(host: dict, containers: dict, network: dict, chain: dict) -> d
         "headline": headline,
         "alerts": alerts,
         "reboot_notice": reboot_notice,
+        "vote_notices": vote_notices,
+        "vote_warnings": containers.get("fleet", {}).get("vote_warnings", []),
         "attestation_alerts": attestation_alerts,
         "notes": notes,
     }

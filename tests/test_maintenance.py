@@ -80,3 +80,21 @@ def test_quote_cache_and_invalid_prices(monkeypatch):
     assert calls == [price.COIN]
     monkeypatch.setenv("PLS_USD", "off")
     assert asyncio.run(price.quote(None)) == {}
+
+
+def test_confirmed_reboot_repairs_policy_skips_exited(monkeypatch):
+    policies = dict(geth="always", beacon="no", validator="unless-stopped")
+    calls = []
+    def run(*args):
+        if args[0] == host.SYSTEMCTL:
+            return "enabled"
+        assert args[:4] == (host.DOCKER, "update", "--restart", "always")
+        calls.append(args[-1])
+        policies[args[-1]] = "always"
+    monkeypatch.setattr(host, "run", run)
+    monkeypatch.setattr(host, "inspect", lambda name: {
+        "Id":name, "Name":"/"+name, "State":{"Status":"exited" if name == "beacon" else "running"},
+        "HostConfig":{"AutoRemove":False, "RestartPolicy":{"Name":policies[name]}}})
+    assert host.preflight(repair=True) == [("validator",180), ("geth",300)]
+    assert calls == ["beacon", "validator"]
+    assert all(value == "always" for value in policies.values())

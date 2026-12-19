@@ -37,16 +37,6 @@ function dashboard() {
     sampleWindow(days) {
       return days < 1 ? (days * 24).toFixed(1) + " hours" : days?.toFixed(1) + " days";
     },
-    attestationRule(m) {
-      const a = m?.attestation;
-      if (!a?.basis) return "";
-      const duration = t => {
-        const n = Math.ceil(t - (m.last_attestation || m.tracking_since));
-        return Math.floor(n / 60) + "m " + n % 60 + "s";
-      };
-      return (a.basis === "schedule" ? "Duty schedule" : a.count + " scheduled · estimate") +
-        " · yellow at " + duration(a.yellow_at) + " · red at " + duration(a.red_at);
-    },
     attestationAge(at) {
       if (!Number.isFinite(at)) return "None observed";
       // Anchor to the snapshot clock so an SSH or LAN viewer's clock skew
@@ -256,7 +246,6 @@ function dashboard() {
       if (count == null) return "unknown";
       return count === 0 || count < expected ? "warn" : "ok";
     },
-    voteLevel(n) { return n == null ? "unknown" : n <= 90 ? "warn" : "ok"; },
     usd(n, unit) {
       const price = this.net().price?.usd;
       if (unit === "%" || !Number.isFinite(n) || !price) return "";

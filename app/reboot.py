@@ -76,7 +76,7 @@ async def _request(request, role):
         name = "mev-boost" if role == "mevboost" else role
         code = b"start:" + name.encode() + b":" + code
     try:
-        reply = await asyncio.wait_for(send_code(code), timeout=130 if role else 50)
+        reply = await asyncio.wait_for(send_code(code), timeout=130)
     except (OSError, asyncio.TimeoutError):
         raise HTTPException(503, "Check the host journal before retrying. Request status unknown.") from None
     if reply == b"denied":
@@ -95,7 +95,7 @@ async def _request(request, role):
         }
         raise HTTPException(409, messages.get(reply, "Check container status and logs before retrying."))
     if reply == b"unsafe":
-        raise HTTPException(409, "Check Docker startup, running clients and always restart policies.")
+        raise HTTPException(409, "Reboot blocked. Check Docker startup, container states and policy updates in the host journal.")
     if reply != b"accepted":
         raise HTTPException(503, "Check the host journal before retrying.")
     return {"status": "accepted"}

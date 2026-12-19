@@ -270,6 +270,10 @@ def collect(container, started, recent=None):
             updated["tracking_since"] = tracking or now
         else:
             updated.pop("tracking_since", None)
+        epochs = updated.get("epochs")
+        if epochs is None and started:
+            epochs = int((now - minimum) // EPOCH)
+        updated["vote_levels"] = {k: vote_level(k, v, epochs) for k, v in updated.get("votes", {}).items()}
         updated["attestation"] = attestation_health(updated, now, updated.get("tracking_since"), count)
         return updated
 
@@ -301,6 +305,20 @@ def collect(container, started, recent=None):
     return result
 
 
+def vote_level(label, pct, epochs):
+    """Use completed epochs since launch, never the chain epoch number."""
+    if label != "Inclusion":
+        return "notice" if pct <= 90 else "ok"
+    if epochs is None or epochs < 6:
+        return "unknown"
+    for start, warning, target in ((270, 98, 99), (67, 96, 98), (22, 90, 95), (6, 75, 85)):
+        if epochs >= start:
+            if pct < warning:
+                return "warn"
+            healthy = pct >= target if start == 270 else pct > target
+            return "ok" if healthy else "notice"
+
+
 def fleet(cards):
     """A schedule proves assigned duties only. Never infer a denominator from it."""
     clients = [c for c in cards if c["role"] == "validator"]
@@ -314,9 +332,16 @@ def fleet(cards):
     alerts = []
     if count is not None and (count == 0 or expected and count < expected):
         alerts.append(f"Validators scheduled: {count}" + (f" of {expected}" if expected else ""))
+    notices, warnings = [], []
     for client in clients:
-        for label, pct in client.get("prysm", {}).get("votes", {}).items():
-            if pct <= 90:
-                alerts.append(f"{client['title']} · {label} {pct:g}% (goal >90%)")
+        metrics = client.get("prysm", {})
+        for label, pct in metrics.get("votes", {}).items():
+            level = metrics.get("vote_levels", {}).get(label, vote_level(label, pct, metrics.get("epochs")))
+            message = f"{client['title']} · {label} {pct:g}%"
+            if level == "warn":
+                warnings.append(message)
+            elif level == "notice":
+                notices.append(message)
     return {"count": count, "expected": expected, "basis": basis,
-            "accounts": accounts, "alerts": alerts}
+            "accounts": accounts, "alerts": alerts + warnings,
+            "vote_warnings": warnings, "vote_notices": notices}

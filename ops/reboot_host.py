@@ -20,17 +20,35 @@ def inspect(name):
     return json.loads(run(DOCKER, "inspect", "--type", "container", name))[0]
 
 
-def preflight():
+def preflight(repair=False):
+    """Check all names before changes. Enrollment remains read-only here."""
     if run(SYSTEMCTL, "is-enabled", "docker.service") != "enabled":
         raise ValueError("Docker is not enabled on boot")
-    ids = []
+    clients = []
     for name, wait in ORDER:
         item = inspect(name)
-        host = item["HostConfig"]
-        if (item["Name"] != "/" + name or item["State"]["Status"] != "running"
-                or host["RestartPolicy"]["Name"] != "always" or host["AutoRemove"]):
-            raise ValueError("Unexpected container or restart policy for " + name)
-        ids.append((item["Id"], wait))
+        if (item["Name"] != "/" + name or item["HostConfig"]["AutoRemove"]
+                or item["State"]["Status"] not in ("running", "exited")):
+            raise ValueError("Unexpected container or state for " + name)
+        clients.append((name, wait, item["Id"], item["HostConfig"]["RestartPolicy"]["Name"]))
+    # Only a confirmed reboot may repair policies. Use IDs to avoid
+    # modifying a replacement container and verify before any shutdown.
+    if repair:
+        for name, _, ident, policy in reversed(clients):
+            if policy != "always":
+                run(DOCKER, "update", "--restart", "always", ident)
+    ids = []
+    for name, wait, ident, _ in clients:
+        item = inspect(name)
+        state = item["State"]["Status"]
+        if (item["Id"] != ident or item["Name"] != "/" + name or item["HostConfig"]["AutoRemove"]
+                or item["HostConfig"]["RestartPolicy"]["Name"] != "always"
+                or state not in ("running", "exited")):
+            raise ValueError("Check identity, state and restart policy for " + name)
+        # An already-exited client has no current stop result to validate.
+        # Exclude it from rollback too, preserving its previous state.
+        if state == "running":
+            ids.append((ident, wait))
     return ids
 
 
@@ -77,7 +95,7 @@ def enroll():
     try:
         preflight()
     except Exception:
-        print("Reboot unavailable until Docker is enabled and all three clients run with restart=always.")
+        print("Reboot unavailable until Docker is enabled and clients are running or exited with restart=always.")
 
 
 def beacon_data(path):
@@ -168,7 +186,7 @@ def main():
             if target is not None:
                 print(start(target), flush=True)
                 return
-            ids = preflight()
+            ids = preflight(repair=True)
         except Exception as exc:
             print("Preflight failed:", exc, file=sys.stderr)
             print("unsafe", flush=True)

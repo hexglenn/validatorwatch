@@ -57,7 +57,7 @@
     </template>
     <div class="strip alerts" :data-level="level()" x-show="alerts().length" x-cloak>
       <template x-for="alert in alerts()" :key="alert">
-        <span class="chip" :class="{'notice-chip': alert === summary().reboot_notice, 'warning-chip': summary().attestation_alerts?.[alert] === 'warn'}" x-text="alert"></span>
+        <span class="chip" :class="{'notice-chip': alert === summary().reboot_notice || summary().vote_notices?.includes(alert), 'warning-chip': summary().attestation_alerts?.[alert] === 'warn' || summary().vote_warnings?.includes(alert)}" x-text="alert"></span>
       </template>
     </div>
     <div class="strip notes" x-show="notes().length" x-cloak>
@@ -99,7 +99,7 @@
           <dialog x-ref="rebootDialog" class="restart-dialog" @close="$refs.rebootCode.value = ''">
             <form @submit.prevent="restartHost()">
               <h2>Restart host?</h2>
-              <p>Voting will pause. Stop validator, beacon and geth in order, then reboot the host. This connection will close.</p>
+              <p>Set restart to always for geth, beacon and validator. Stop running clients in reverse order, then reboot. Exited clients will also start at boot. Confirm no other host signs with these keys. Voting will pause.</p>
               <label>Host confirmation code
                 <input type="password" x-ref="rebootCode" required autocomplete="off" pattern="[0-9a-f]{32}" maxlength="32">
               </label>
@@ -119,7 +119,7 @@
             <template x-for="vote in ['Inclusion','Source','Target','Head']" :key="vote">
               <div class="reading">
                 <span x-text="vote"></span>
-                <strong :class="levelClass(voteLevel(client.prysm?.votes?.[vote]))" x-text="pct(client.prysm?.votes?.[vote])"></strong>
+                <strong :class="levelClass(client.prysm?.vote_levels?.[vote] || 'unknown')" x-text="pct(client.prysm?.votes?.[vote])"></strong>
               </div>
             </template>
             <div class="reading">
@@ -169,7 +169,6 @@
                 <strong style="font-variant-numeric: tabular-nums" :class="levelClass(client.prysm?.attestation?.level)"
                         x-text="attestationAge(client.prysm?.last_attestation)"></strong>
               </div>
-              <p class="hint" x-show="client.prysm?.attestation?.basis" x-text="attestationRule(client.prysm)"></p>
               <details x-show="client.activity?.missed">
                 <summary>Recent misses</summary>
                 <template x-for="row in client.activity?.history || []" :key="row.epoch">

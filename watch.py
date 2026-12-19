@@ -62,7 +62,8 @@ def sections(data, private):
     total = fmt(fleet.get("count"))
     if fleet.get("expected"):
         total += "/" + str(fleet["expected"])
-    alerts = summary.get("attestation_alerts", {})
+    alerts = dict.fromkeys(summary.get("vote_notices", []), "notice")
+    alerts.update(summary.get("attestation_alerts", {}))
     lines = [("! " + msg, alerts.get(msg, "notice" if msg == summary.get("reboot_notice") else "warn"))
              for msg in summary.get("alerts", [])]
     lines += [("Scheduled " + total + "   " + (host.get("os", {}).get("name") or "System") + " updates " + fmt(maintenance.get("updates")), "bold"),
@@ -100,13 +101,13 @@ def sections(data, private):
         accounts = m.get("accounts", {})
         last = m.get("last_attestation")
         age = max(0, int(time.time() - last)) if last else None
-        elapsed = f"{age//60}m {age%60}s ago" if age is not None else "-"
+        elapsed = f"{age//60}m {age%60}s ago" if age is not None else "None observed"
         rows = [("Epoch " + fmt(m.get("epoch")) + "  Scheduled " + fmt(m.get("count")) +
                  "  Pending " + fmt(accounts.get("pending")), "bold")]
         for key in ("Inclusion", "Source", "Target", "Head"):
             pct = m.get("votes", {}).get(key)
             rows.append((f"{key:<12} {fmt(pct, '%')} since launch",
-                         "" if pct is None else "warn" if pct <= 90 else "ok"))
+                         m.get("vote_levels", {}).get(key, "unknown")))
         rows += [("Balance      " + money(m.get("balance")), ""),
                  ("Voting/day   " + money(m.get("daily")), ""),
                  ("Voting APY   " + fmt(m.get("apy"), "%") + "  Last attestation " + elapsed, m.get("attestation", {}).get("level"))]
@@ -304,7 +305,7 @@ def dashboard_lines(data, width, height, now):
     hero_card(1, "Last attestation  m:ss", elapsed, timing.get("level"), caption)
     inclusion = votes.get("Inclusion")
     hero_card(2, "Inclusion  %", f"{inclusion:g}" if inclusion is not None else "-",
-              vote_level(inclusion), "Since launch")
+              metrics.get("vote_levels", {}).get("Inclusion", "unknown"), "Since launch")
     disk = min((d for d in host.get("disks",[]) if d.get("scope") == "host"),
                key=lambda d:d.get("free_pct") if d.get("free_pct") is not None else 101, default={})
     table(1,0,"Host",[
@@ -313,7 +314,7 @@ def dashboard_lines(data, width, height, now):
         ("Disk free",disk.get("free_label") or "-",disk.get("level")),
         ("Updates",fmt(updates.get("updates")),"notice" if updates.get("reboot") else ""),
         ("Uptime",host.get("uptime_label") or "-","bold")])
-    rows = [(k,fmt(votes.get(k),"%"),vote_level(votes.get(k))) for k in ("Source","Target","Head")]
+    rows = [(k,fmt(votes.get(k),"%"),metrics.get("vote_levels", {}).get(k, "unknown")) for k in ("Source","Target","Head")]
     rows += [("Latest epoch",fmt(metrics.get("last_inclusion"),"%"),vote_level(metrics.get("last_inclusion"))),
              ("Missed 24h",f"{activity['missed']}/{activity['duties']}" if activity.get("samples") else "-",
               "warn" if activity.get("missed") else "")]
