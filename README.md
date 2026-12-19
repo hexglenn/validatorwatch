@@ -38,6 +38,14 @@ There is no login. Do not forward this port to the internet. If another machine 
 
 ## Terminal dashboard
 
+These two screens show the Ubuntu terminal client in a 68-column by 17-row window with sample data and privacy mode enabled. Colors depend on your terminal theme.
+
+![Terminal overview with a reboot notice, running containers, peers and disk forecast](terminal-overview.png)
+
+Press **Space** to cycle to the validator details.
+
+![Validator terminal page showing votes, estimated voting yield, missed attestations and block history](terminal-validator.png)
+
 Run `validatorwatch` from your home directory or any SSH shell. The installer links the command into `~/.local/bin` and preserves existing commands. If your current shell has not picked up that directory, run `~/.local/bin/validatorwatch` or `python3 ~/validatorwatch/watch.py`. Ubuntu Python 3 provides the terminal libraries. No desktop or pip installation is needed.
 
 The terminal uses the running dashboard’s loopback API and the port from the checkout’s `.env`. Use `--port 8090` to override it. Each refresh takes a new reading about every ten seconds. The display wraps and paginates on resize. Overview comes first, followed by validator duties and earnings. Private mode is on by default.
@@ -140,11 +148,19 @@ Choosing yes downloads [Vouchrun’s PulseChain Compose file and example configu
 
 ## Update and stop
 
-Update (pull, rebuild, and start):
+For routine updates after setup, pull the latest code and rebuild the dashboard.
 
 ```bash
-bash ~/validatorwatch/install.sh
+cd ~/validatorwatch && git pull --ff-only && docker compose up -d --build
 ```
+
+When upgrading from an older version, run the updated installer to migrate legacy port and beacon defaults, install the terminal shortcut and check for optional MEV-Boost. It also pulls and runs the same Compose build. Pulling first ensures the current installer is the one that runs.
+
+```bash
+cd ~/validatorwatch && git pull --ff-only && bash install.sh
+```
+
+Both paths leave the privileged host helper alone. If you use [Start or reboot](#start-a-stopped-container), run `sudo bash ops/enable-reboot.sh` from the checkout for initial setup, helper changes or container replacements. A routine dashboard update does not require re-registering unchanged clients.
 
 Follow the logs:
 
