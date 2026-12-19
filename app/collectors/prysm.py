@@ -38,6 +38,7 @@ def parse(lines, history=None):
     """Use schedules for counts and cumulative summaries for alerts. Keep recent deltas."""
     count = epoch = batch = None
     schedules, proposals, misses = {}, {}, {}
+    duty_times = {}
     launch = {}
     latest_inclusion = None
     groups = defaultdict(dict)
@@ -51,6 +52,18 @@ def parse(lines, history=None):
             assigned = integer(fields.get("proposerCount"))
             if epoch is not None and assigned:
                 schedules[epoch] = assigned
+        elif "Duties schedule" in line and "timeUntilDuty=" in line:
+            # Prysm logs a Go duration relative to the Docker timestamp.
+            # Retain one time per slot, never the public keys in the same line.
+            fields = dict(FIELD.findall(line))
+            delay = re.fullmatch(r"(?:(\d+)m)?(\d+)s", fields.get("timeUntilDuty", ""))
+            stamp = parse_docker_time(line.partition(" ")[0])
+            slot = integer(fields.get("slot"))
+            if (delay and stamp and stamp.tzinfo and slot is not None
+                    and integer(fields.get("attesterCount"))):
+                seconds = int(delay[1] or 0) * 60 + int(delay[2])
+                if 0 < seconds <= EPOCH:
+                    duty_times[slot] = stamp.timestamp() + seconds
         elif "Submitted new block" in line or "Failed to propose block" in line:
             slot = integer(dict(FIELD.findall(line)).get("slot"))
             if slot is not None:
@@ -72,7 +85,7 @@ def parse(lines, history=None):
             completed.add(batch)
 
     result = {"count": count, "epoch": epoch, "votes": {}, "epochs": integer(launch.get("numberOfEpochs"))}
-    result.update(schedules=schedules, proposals=proposals, misses=misses)
+    result.update(schedules=schedules, proposals=proposals, misses=misses, duty_times=sorted(duty_times.values()))
     if latest_inclusion is not None and 0 <= latest_inclusion <= 100:
         result["last_inclusion"] = latest_inclusion
         result["last_epoch"] = batch
@@ -205,6 +218,31 @@ def last_submission(lines):
     return None
 
 
+def attestation_health(metrics, now, since, count):
+    """Detect an unusually quiet client, not a missed vote by a particular key."""
+    last = metrics.get("last_attestation")
+    baseline = last or since
+    if count == 0 or baseline is None:
+        return {"level": "unknown"}
+    due = next((t for t in metrics.get("duty_times", []) if t > baseline + 1), None)
+    if due is not None:
+        basis = "schedule"
+    elif count:
+        # Approximate a conservative quiet gap across two adjacent 32-slot
+        # epochs. Condition on one duty at the start of the interval. The
+        # other 2n-1 duties are modeled as uniform over 64 slots. Use a 1e-4
+        # tail and cap at the longest possible normal gap (slot 0 to slot 63).
+        slots = max(1, min(63, math.ceil(64 * (1 - 0.0001 ** (1 / (2 * count - 1))))))
+        due = baseline + slots * 10
+        basis = "count"
+    else:
+        return {"level": "unknown"}
+    # Allow slot processing, batched log emission and the normal poll delay.
+    yellow, red = due + 30, due + 90
+    level = "crit" if now >= red else "warn" if now >= yellow else "ok" if last else "unknown"
+    return dict(level=level, basis=basis, yellow_at=yellow, red_at=red, count=count)
+
+
 def collect(container, started, recent=None):
     """Bound Docker I/O, expire old schedules and invalidate cache on restart."""
     now = time.time()
@@ -214,11 +252,26 @@ def collect(container, started, recent=None):
     # The cache key includes the launch time, so restarts clear the timer.
     minimum = started.timestamp() if started else 0
     previous = result.get("last_attestation")
+    tracking = result.get("tracking_since")
+    known_count = result.get("attestation", {}).get("count")
 
     def with_submission(metrics, *candidates):
         valid = [t for t in (previous, recent, *candidates)
                  if t is not None and minimum <= t <= time.time()]
-        return dict(metrics, last_attestation=max(valid)) if valid else metrics
+        updated = dict(metrics)
+        if valid:
+            updated["last_attestation"] = max(valid)
+        # Keep timing a stalled client when its last schedule ages out of the
+        # bounded log scan. Never reuse this count as a fresh fleet reading.
+        count = metrics.get("count")
+        if count is None:
+            count = known_count
+        if count:
+            updated["tracking_since"] = tracking or now
+        else:
+            updated.pop("tracking_since", None)
+        updated["attestation"] = attestation_health(updated, now, updated.get("tracking_since"), count)
+        return updated
 
     if 0 <= now - checked < 60:
         result = with_submission(result)

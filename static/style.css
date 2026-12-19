@@ -365,3 +365,5 @@ progress { width: 100%; height: .65rem; accent-color: var(--ok); margin: .8rem 0
 .panel-actions button:enabled:hover { color: var(--text); border-color: var(--muted); }
 .panel-actions button:disabled { opacity: .3; cursor: default; }
 .eta { font-weight: 600; color: var(--text); }
+
+.chip.warning-chip, .light .chip.warning-chip { color: var(--warn); background: rgba(252,211,77,.13); }

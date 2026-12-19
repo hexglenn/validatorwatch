@@ -132,3 +132,21 @@ def test_combined_terminal_layout():
     tall = watch.pages(data, True, 64, 40)
     assert len(tall) == 1 and ("Validator", "bold") in tall[0][1]
     assert len(watch.pages(data, True, 40, 8)) > 1
+
+
+def test_large_dashboard_bounds_and_small_screen_fallback():
+    data = dict(summary={"level":"warn", "alerts":["Prolonged gap"], "attestation_alerts":{"Prolonged gap":"crit"}},
+                containers=dict(fleet=dict(count=1234, expected=1234), containers=[
+                    dict(role="validator", title="Validator", status="running",
+                         prysm=dict(last_attestation=100, attestation=dict(level="crit"), votes={"Inclusion":99.1}))]))
+    assert not watch.board_fits(data, 80, 24)
+    assert not watch.board_fits(data, 132, 18)
+    for width, height in [(114,34), (132,41), (190,54), (240,70)]:
+        assert watch.board_fits(data, width, height)
+        cells = watch.dashboard_lines(data, width, height, 244)
+        assert all(0 <= y < height and 0 <= x and x+len(text) < width for y,x,text,_ in cells)
+        assert any(level == "crit" and y == 1 for y,x,text,level in cells)
+        assert any(level == "crit" and "#" in text for y,x,text,level in cells)
+        assert any(text == "LAST ATTESTATION  M:SS" for y,x,text,level in cells)
+    data["containers"]["containers"] *= 2
+    assert not watch.board_fits(data, 190, 54)

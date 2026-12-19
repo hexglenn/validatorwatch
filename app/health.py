@@ -214,7 +214,17 @@ def build_summary(host: dict, containers: dict, network: dict, chain: dict) -> d
         alerts.append(warning)
         levels.append(WARN)
 
+    attestation_alerts = {}
     for card in containers.get("containers") or []:
+        metrics = card.get("prysm", {})
+        timing = metrics.get("attestation", {})
+        if card.get("running") and timing.get("level") in (WARN, CRIT):
+            reason = "attestation overdue" if timing["level"] == WARN else "prolonged attestation gap"
+            message = f"{card.get('title') or 'Validator'}: {reason}. Check validator logs and sync."
+            alerts.append(message)
+            attestation_alerts[message] = timing["level"]
+            # Silence can also mean log delivery failed. It does not prove Down.
+            levels.append(WARN)
         levels.append(card.get("level") or UNKNOWN)
         if card.get("level") == CRIT:
             title = card.get("title") or card.get("name") or "Container"
@@ -298,5 +308,6 @@ def build_summary(host: dict, containers: dict, network: dict, chain: dict) -> d
         "headline": headline,
         "alerts": alerts,
         "reboot_notice": reboot_notice,
+        "attestation_alerts": attestation_alerts,
         "notes": notes,
     }

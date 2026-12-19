@@ -62,7 +62,8 @@ def sections(data, private):
     total = fmt(fleet.get("count"))
     if fleet.get("expected"):
         total += "/" + str(fleet["expected"])
-    lines = [("! " + msg, "notice" if msg == summary.get("reboot_notice") else "warn")
+    alerts = summary.get("attestation_alerts", {})
+    lines = [("! " + msg, alerts.get(msg, "notice" if msg == summary.get("reboot_notice") else "warn"))
              for msg in summary.get("alerts", [])]
     lines += [("Scheduled " + total + "   " + (host.get("os", {}).get("name") or "System") + " updates " + fmt(maintenance.get("updates")), "bold"),
               ("CPU " + fmt(host.get("cpu", {}).get("percent"), "%") +
@@ -108,7 +109,7 @@ def sections(data, private):
                          "" if pct is None else "warn" if pct <= 90 else "ok"))
         rows += [("Balance      " + money(m.get("balance")), ""),
                  ("Voting/day   " + money(m.get("daily")), ""),
-                 ("Voting APY   " + fmt(m.get("apy"), "%") + "  Last attestation " + elapsed, "")]
+                 ("Voting APY   " + fmt(m.get("apy"), "%") + "  Last attestation " + elapsed, m.get("attestation", {}).get("level"))]
         if activity.get("samples"):
             rows.append((f"Missed 24h   {activity['missed']}/{activity['duties']} observed", "bold"))
         if activity:
@@ -179,6 +180,168 @@ def pages(data, private, width, height, *, columns=True):
     return result
 
 
+# Three-column glyphs drawn in terminal cells. No terminal-specific font
+# escape sequences, so zoom and font preferences stay under user control.
+DIGITS = {
+    "0": (7,5,5,5,7), "1": (2,6,2,2,7), "2": (7,1,7,4,7),
+    "3": (7,1,7,1,7), "4": (5,5,7,1,1), "5": (7,4,7,1,7),
+    "6": (7,4,7,5,7), "7": (7,1,2,2,2), "8": (7,5,7,5,7),
+    "9": (7,5,7,1,7), ":": (0,2,0,2,0), ".": (0,0,0,0,2),
+    "-": (0,0,7,0,0),
+}
+
+
+def big_digits(value, width, height):
+    if any(ch not in DIGITS for ch in value) or len(value)*4-1 > width:
+        return [value[:width]]
+    scale_y = 2 if height >= 10 and width >= (4*len(value)-1)*3 else 1
+    scale_x = min(2*scale_y, width // (4*len(value)-1))
+    result = []
+    for y in range(5):
+        line = " ".join("".join("#" if DIGITS[ch][y] & bit else " " for bit in (4,2,1))
+                        for ch in value)
+        result.extend(["".join(c*scale_x for c in line)] * scale_y)
+    return result
+
+
+def board_fits(data, width, height):
+    # Avoid collapsing several clients into a misleading single timer.
+    cards = data.get("containers", {}).get("containers", [])
+    return width >= 114 and height >= 34 and sum(c.get("role") == "validator" for c in cards) == 1
+
+
+def dashboard_lines(data, width, height, now):
+    """Return bounded, colored cells. Details remain available on the normal pages."""
+    output = []
+    def put(y, x, label, level=""):
+        text = str(label)
+        offset = len(text) - len(text.lstrip())
+        if text.strip():
+            output.append((y, x + offset, clean(text), level))
+
+    summary, host = data["summary"], data.get("host", {})
+    containers, chain = data["containers"], data.get("chain", {})
+    cards = containers["containers"]
+    client = next(c for c in cards if c["role"] == "validator")
+    metrics, activity = client.get("prysm", {}), client.get("activity", {})
+    fleet = containers.get("fleet", {})
+    timing = metrics.get("attestation", {})
+    votes = metrics.get("votes", {})
+    updates = host.get("maintenance", {})
+    price = data.get("network", {}).get("price", {}).get("usd")
+    last = metrics.get("last_attestation")
+    age = max(0, int(now-last)) if last else None
+    elapsed = f"{age//60}:{age%60:02}" if age is not None else "-"
+    count, expected = fleet.get("count"), fleet.get("expected")
+    count_level = "unknown" if count is None else "warn" if not count or count < (expected or 0) else "ok"
+
+    def vote_level(value):
+        return "unknown" if value is None else "warn" if value <= 90 else "ok"
+
+    def money(value):
+        return fmt(value, " PLS")
+
+    def usd(value):
+        return f"~${price*value:,.3f}" if price and value is not None else "-"
+
+    def clip(text, limit):
+        text = clean(text)
+        return text if len(text) <= limit else text[:limit-3] + "..."
+
+    put(0, 1, "PULSECHAIN  /  ValidatorWatch", "accent")
+    put(0, 33, summary.get("title", "Unknown").upper(), summary.get("level"))
+    clock = time.strftime("%H:%M:%S local", time.localtime(now)) + time.strftime("   %H:%M UTC", time.gmtime(now))
+    put(0, width-len(clock)-2, clock, "bold")
+    alerts = summary.get("alerts", [])
+    priority = summary.get("attestation_alerts", {})
+    message = alerts[0] if alerts else summary.get("headline", "")
+    if summary.get("level") != "crit":
+        message = next(iter(priority), message)
+    extra = f"   (+{len(alerts)-1} more, press D)" if len(alerts) > 1 else ""
+    put(1, 1, clip(message, width-len(extra)-4) + extra, priority.get(message, summary.get("level")))
+
+    # Three equal-width cards per row. Expand numerals and line spacing only
+    # when the terminal has spare cells, keeping a safe final column.
+    size = (width-5)//3
+    top = 3
+    hero = 15 if height >= 46 else 10
+    middle = top + hero + 1
+    lower = middle + (height - middle - 2)//2
+    footprint = [(top,hero), (middle,lower-middle-1), (lower,height-lower-2)]
+
+    def box(row, col, name):
+        y, h = footprint[row]
+        x = 1 + col*(size+1)
+        border = "+" + "-"*(size-2) + "+"
+        put(y,x,border,"border")
+        put(y+h-1,x,border,"border")
+        for dy in range(1,h-1):
+            put(y+dy,x,"|","border")
+            put(y+dy,x+size-1,"|","border")
+        put(y+1,x+2,name.upper(),"accent")
+        return y,x,h
+
+    def hero_card(col, title, value, level, caption):
+        y,x,h = box(0,col,title)
+        digits = big_digits(value, size-4, h-5)
+        for i, line in enumerate(digits):
+            put(y+2+(h-5-len(digits))//2+i, x+(size-len(line))//2, line, level)
+        caption = clip(caption,size-4)
+        put(y+h-2,x+(size-len(caption))//2,caption,"bold")
+
+    def table(row,col,title,entries):
+        y,x,h = box(row,col,title)
+        step = (h-4)/max(1, len(entries)-1)
+        for i,(label,value,level) in enumerate(entries[:h-3]):
+            offset = 2 + round(i*step)
+            value = clip(value, size-len(label)-5)
+            put(y+offset,x+2,label)
+            put(y+offset,x+size-2-len(value),value,level)
+
+    hero_card(0, "Scheduled validators", fmt(count), count_level,
+              "Expected " + fmt(expected) + "  /  Pending " + fmt(fleet.get("accounts",{}).get("pending")))
+    caption = {"crit":"Prolonged gap", "warn":"Submission overdue", "ok":"Since submission"}.get(timing.get("level"), "Waiting for data")
+    hero_card(1, "Last attestation  m:ss", elapsed, timing.get("level"), caption)
+    inclusion = votes.get("Inclusion")
+    hero_card(2, "Inclusion  %", f"{inclusion:g}" if inclusion is not None else "-",
+              vote_level(inclusion), "Since launch")
+    disk = min((d for d in host.get("disks",[]) if d.get("scope") == "host"),
+               key=lambda d:d.get("free_pct") if d.get("free_pct") is not None else 101, default={})
+    table(1,0,"Host",[
+        ("CPU", fmt(host.get("cpu",{}).get("percent"),"%"),host.get("cpu",{}).get("level")),
+        ("Memory",fmt(host.get("memory",{}).get("percent"),"%"),host.get("memory",{}).get("level")),
+        ("Disk free",disk.get("free_label") or "-",disk.get("level")),
+        ("Updates",fmt(updates.get("updates")),"notice" if updates.get("reboot") else ""),
+        ("Uptime",host.get("uptime_label") or "-","bold")])
+    rows = [(k,fmt(votes.get(k),"%"),vote_level(votes.get(k))) for k in ("Source","Target","Head")]
+    rows += [("Latest epoch",fmt(metrics.get("last_inclusion"),"%"),vote_level(metrics.get("last_inclusion"))),
+             ("Missed 24h",f"{activity['missed']}/{activity['duties']}" if activity.get("samples") else "-",
+              "warn" if activity.get("missed") else "")]
+    table(1,1,"Voting",rows)
+    balance, daily = metrics.get("balance"), metrics.get("daily")
+    table(1,2,"Consensus balance",[
+        ("Balance",money(balance),"bold"),("USD",usd(balance),""),
+        ("Voting/day",money(daily),"bold"),("USD/day",usd(daily),""),
+        ("Est. APY",fmt(metrics.get("apy"),"%"),"bold")])
+    table(2,0,"Containers",[(clip(c["title"],14), c.get("status_label") or c.get("status") or "-", c.get("level")) for c in cards[:5]])
+    rows = []
+    for key, title in (("geth","Geth"),("beacon","Beacon"),("mev","MEV-Boost")):
+        item = chain.get(key,{})
+        rows.append((title,item.get("summary") or "-",item.get("level")))
+        if key != "mev":
+            rows.append((title+" peers",fmt(item.get("peers")),"bold"))
+    table(2,1,"Chain",rows)
+    totals = activity.get("totals",{})
+    table(2,2,"Duties",[
+        ("Epoch",fmt(metrics.get("epoch")),"bold"),
+        ("Scheduled blocks",fmt(totals.get("chosen",0)) if activity else "-",""),
+        ("Submitted",fmt(totals.get("submitted",0)) if activity else "-","ok" if totals.get("submitted") else ""),
+        ("Failed",fmt(totals.get("failed",0)) if activity else "-","warn" if totals.get("failed") else ""),
+        ("Sync committee",fmt(activity.get("sync")),"ok" if activity.get("sync") else "")])
+    put(height-1,1,"D details   Space / Tab pages   P show private data   R refresh   Q quit","bold")
+    return output
+
+
 def interactive(screen, port, private):
     import curses
     try:
@@ -191,10 +354,11 @@ def interactive(screen, port, private):
     if curses.has_colors():
         curses.start_color()
         for i, (level, color) in enumerate([("ok", 2), ("notice", 154 if curses.COLORS >= 256 else 6),
-                                            ("warn", 3), ("crit", 1)], 1):
+                                            ("warn", 3), ("crit", 1), ("accent", 45 if curses.COLORS >= 256 else 6),
+                                            ("border", 67 if curses.COLORS >= 256 else 4)], 1):
             if color < curses.COLORS and i < curses.COLOR_PAIRS:
                 curses.init_pair(i, color, 0)
-                colors[level] = curses.color_pair(i) | curses.A_BOLD
+                colors[level] = curses.color_pair(i) | (0 if level == "border" else curses.A_BOLD)
 
     # Keep keyboard navigation and quit responsive even during an API timeout.
     wake = threading.Event()
@@ -215,16 +379,23 @@ def interactive(screen, port, private):
 
     threading.Thread(target=poll, daemon=True).start()
     index = 0
+    details = False
     layout = None
     while True:
         h, w = screen.getmaxyx()
         source, data, error = state
         if source != private:
             data, error = None, "Refreshing..."
+        fits = data and board_fits(data, w, h)
+        board = fits and private and not details
         # Update the elapsed attestation timer between API polls.
-        key = (id(data), private, w, h, error, int(time.time()))
+        key = (id(data), private, w, h, error, int(time.time()), board)
         if layout != key:
-            views = pages(data, private, w, h) if data else [("Connection", [(error, "warn")])]
+            if board:
+                cells = dashboard_lines(data, w, h, time.time())
+                views = [("Dashboard", [])]
+            else:
+                views = pages(data, private, w, h) if data else [("Connection", [(error, "warn")])]
             layout = key
         index %= len(views)
         title, rows = views[index]
@@ -234,11 +405,21 @@ def interactive(screen, port, private):
         def draw(y, text, level="", x=0):
             if 0 <= y < h and w > 1:
                 try:
-                    screen.addnstr(y, x, clean(text), w - 1 - x, colors.get(level, 0))
+                    attr = colors.get(level, 0)
+                    if board and re.fullmatch(r"[# ]+", text) and hasattr(curses, "A_REVERSE"):
+                        # Solid strokes made from colored spaces stay ASCII and
+                        # work even on terminals without Unicode block glyphs.
+                        for run in re.finditer(r"#+", text):
+                            screen.addnstr(y, x+run.start(), " "*len(run[0]), len(run[0]), attr | curses.A_REVERSE)
+                    else:
+                        screen.addnstr(y, x, clean(text), w - 1 - x, attr)
                 except curses.error:
                     pass  # A resize can occur during drawing.
 
-        if h < 4 or w < 20:
+        if board:
+            for y, x, text, level in cells:
+                draw(y, text, level, x)
+        elif h < 4 or w < 20:
             draw(0, "Resize / q quits")
         else:
             head = "ValidatorWatch | " if w >= 60 else ""
@@ -255,20 +436,30 @@ def interactive(screen, port, private):
                     draw(y, line, level)
             draw(h-1, "q quit  <> page  p privacy  Arrows/Space/Tab cycle  r refresh" if w >= 61
                  else "q quit <> page p hide" if not private else "q quit <> page p show", "bold")
+            if fits and private:
+                draw(h-1, "D dashboard", "accent", w-15)
         screen.refresh()
         key = screen.getch()
         if key in (ord("q"), ord("Q"), 3, 27):
             return
         if key in (curses.KEY_LEFT, curses.KEY_UP, curses.KEY_PPAGE, curses.KEY_BTAB, ord("<")):
+            if board:
+                details = True
             index -= 1
         elif key in (curses.KEY_RIGHT, curses.KEY_DOWN, curses.KEY_NPAGE, 9, 32, ord(">")):
-            index += 1
-        elif key == ord("p"):
+            if board:
+                details, index = True, 0
+            else:
+                index += 1
+        elif key in (ord("d"), ord("D")) and fits and private:
+            details = not details
+            index = 0
+        elif key in (ord("p"), ord("P")):
             private = not private
             index = 0
             state[:] = [private, None, "Refreshing..."]
             wake.set()
-        elif key == ord("r"):
+        elif key in (ord("r"), ord("R")):
             wake.set()
 
 

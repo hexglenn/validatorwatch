@@ -57,7 +57,7 @@
     </template>
     <div class="strip alerts" :data-level="level()" x-show="alerts().length" x-cloak>
       <template x-for="alert in alerts()" :key="alert">
-        <span class="chip" :class="{'notice-chip': alert === summary().reboot_notice}" x-text="alert"></span>
+        <span class="chip" :class="{'notice-chip': alert === summary().reboot_notice, 'warning-chip': summary().attestation_alerts?.[alert] === 'warn'}" x-text="alert"></span>
       </template>
     </div>
     <div class="strip notes" x-show="notes().length" x-cloak>
@@ -166,8 +166,10 @@
               <p class="hint" x-text="client.activity?.samples ? 'Missed / observed duties · ' + client.activity.samples + ' complete epochs' : 'Waiting for complete vote records'"></p>
               <div class="reading" title="Latest successful submission logged by this client. Inclusion is tracked separately.">
                 <span>Last attestation</span>
-                <strong style="font-variant-numeric: tabular-nums" x-text="attestationAge(client.prysm?.last_attestation)"></strong>
+                <strong style="font-variant-numeric: tabular-nums" :class="levelClass(client.prysm?.attestation?.level)"
+                        x-text="attestationAge(client.prysm?.last_attestation)"></strong>
               </div>
+              <p class="hint" x-show="client.prysm?.attestation?.basis" x-text="attestationRule(client.prysm)"></p>
               <details x-show="client.activity?.missed">
                 <summary>Recent misses</summary>
                 <template x-for="row in client.activity?.history || []" :key="row.epoch">

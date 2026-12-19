@@ -376,3 +376,11 @@ The attestation timer uses the Docker UTC timestamp of the latest Prysm submissi
 Disk readings use the first available sample each UTC hour. A least-squares line estimates GiB consumed per day from at least 18 observations spanning a full day. A flat or rising free-space trend has no predicted exhaustion date.
 
 Wallet lookup groups case-insensitive addresses and batches eth_chainId and eth_getBalance at latest over local IPC or loopback HTTP. Only chain ID 369 is accepted. Balances are divided by 10^18. Missing readings remain unavailable. The DNS check caches answers for 60 seconds. The IP warning uses a random token scoped to the current pair so browser storage needs no IP address.
+
+## Attestation timing
+
+Each client uses the first available attester duty after its last logged submission. Prysm’s Duties schedule records include a relative timeUntilDuty. Adding that duration to the Docker timestamp yields an approximate slot start. Proposal-only slots are ignored. The warning and red thresholds include 30 and 90 seconds of allowance respectively. A submission is a client activity signal. Check the separate vote history for inclusion.
+
+When no next duty is logged, use the most recent scheduled attester count n for this client launch. The fallback models the other 2n - 1 duties across two adjacent 32-slot epochs as independently distributed. For k quiet slots the heuristic probability is (1 - k/64)^(2n - 1). Use the smallest k reaching 0.0001, bounded to 1 through 63 slots, then add the allowances above. This is an operational estimate, not a protocol rule or a calibrated probability. At 10 seconds per slot, 25 scheduled keys give yellow after 140 seconds and red after 200 seconds. A single key can legitimately wait nearly two epochs. Pending keys do not shorten the interval.
+
+Before a first submission, time starts when a positive schedule is observed. The timer stays gray until evidence appears or the grace period expires. Stopped clients use the container alerts. An overdue client raises Warning even at red because logs can be incomplete and silence alone cannot establish that a node is down.

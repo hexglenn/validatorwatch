@@ -42,6 +42,12 @@ Use the up and down buttons beside any section heading to arrange the dashboard.
 
 ## Terminal dashboard
 
+For a single validator client, a private terminal at least **114 columns by 34 rows** opens a nine-card dashboard. The three oversized readings show scheduled validators, elapsed time since the last attestation and inclusion percentage. The numbers use colored terminal cells. SSH leaves font size under your terminal’s control. In Windows Terminal, use **Ctrl + Plus** to enlarge all text.
+
+![Large terminal dashboard with colored cards and oversized counters, sample data](terminal-dashboard.png)
+
+Press **D** to switch between the dashboard and details. Showing private information opens details. Smaller windows and multiple validator clients use the compact view to keep individual readings visible.
+
 The client combines overview and validator details side by side when they fit, stacks them in a tall terminal, and uses extra pages only as needed. These previews use the terminal renderer with sample data and privacy enabled. Colors depend on your terminal theme.
 
 ![Wide terminal showing the overview and validator side by side](terminal-wide.png)
@@ -74,7 +80,8 @@ The terminal uses the running dashboard’s loopback API and the port from the c
 
 | Key | Action |
 | --- | --- |
-| Right, Down, Space or Tab | Next page |
+| D | Toggle large dashboard and details when available in privacy mode |
+| Right, Down, Space or Tab | Open details or show the next page |
 | Left, Up or Shift+Tab | Previous page |
 | p | Toggle addresses, fee balances and container logs |
 | r | Refresh |
@@ -126,7 +133,7 @@ Each address gets an estimated time remaining and target date after one hour of 
 
 Docker Compose enables background sampling even while the browser is closed. Open the dashboard to see brief celebrations for newly detected proposer selections and sync committee membership. Reduced motion settings are respected.
 
-- **Last attestation** counts up every second from the latest submission logged by that client. It resets on the next refresh that sees a newer submission. This signals activity across the client and cannot prove inclusion or the health of every key.
+- **Last attestation** counts up every second from the latest submission logged by that client. It resets on the next refresh that sees a newer submission. Green means the client is within its expected window. When Prysm logs an upcoming attester duty, yellow starts 30 seconds after that slot and red starts 90 seconds after it. Otherwise a conservative estimate uses the scheduled validator count. The dashboard shows the current thresholds. Color and alerts update with each reading. A late submission raises a top warning and a new submission clears the gap. Missing logs can also trigger this warning. The timer alone cannot prove inclusion or the health of every key.
 - **Missed attestations** shows exact misses in complete observed epochs over the last 24 hours. Expand recent misses for the epoch breakdown. Gaps in monitoring or incomplete logs can reduce coverage.
 - **Block proposals** tracks scheduled, submitted and explicitly failed proposals across all retained history. Submission alone cannot prove the block was accepted. **Sync committee** shows current membership, all observed periods and total memberships. It needs per-account Prysm metrics. Removing the data volume loses this history. Previously expired events cannot be restored. Times show when ValidatorWatch first observed each event.
 - **Disk free** estimates time remaining from up to seven days of readings. It needs at least 24 hours of data and warns when a disk could fill within 14 days. Large downloads or cleanup can temporarily skew the trend.
