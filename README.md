@@ -46,6 +46,14 @@ For a single validator client, a private terminal at least **114 columns by 34 r
 
 ![Large terminal dashboard with colored cards and oversized counters, sample data](terminal-dashboard.png)
 
+When the overall status is **Down**, panel outlines and primary text turn red on the web and in color terminals. Individual health readings keep their own colors. Normal styling returns automatically on recovery.
+
+<details><summary>Preview the Down state</summary>
+
+![Terminal Down state with red outlines and text, sample data](terminal-down.png)
+
+</details>
+
 Press **D** to switch between the dashboard and details. Showing private information opens details. Smaller windows and multiple validator clients use the compact view to keep individual readings visible.
 
 The client combines overview and validator details side by side when they fit, stacks them in a tall terminal, and uses extra pages only as needed. These previews use the terminal renderer with sample data and privacy enabled. Colors depend on your terminal theme.

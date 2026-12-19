@@ -342,6 +342,13 @@ def dashboard_lines(data, width, height, now):
     return output
 
 
+def display_level(level, overall):
+    """Tint neutral text and outlines on Down, preserving individual health colors."""
+    if overall == "crit" and level in (None, "", "bold", "unknown", "border"):
+        return "crit"
+    return level
+
+
 def interactive(screen, port, private):
     import curses
     try:
@@ -405,7 +412,7 @@ def interactive(screen, port, private):
         def draw(y, text, level="", x=0):
             if 0 <= y < h and w > 1:
                 try:
-                    attr = colors.get(level, 0)
+                    attr = colors.get(display_level(level, summary.get("level")), colors.get(level, 0))
                     if board and re.fullmatch(r"[# ]+", text) and hasattr(curses, "A_REVERSE"):
                         # Solid strokes made from colored spaces stay ASCII and
                         # work even on terminals without Unicode block glyphs.

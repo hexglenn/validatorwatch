@@ -150,3 +150,12 @@ def test_large_dashboard_bounds_and_small_screen_fallback():
         assert any(text == "LAST ATTESTATION  M:SS" for y,x,text,level in cells)
     data["containers"]["containers"] *= 2
     assert not watch.board_fits(data, 190, 54)
+
+
+def test_down_highlights_only_neutral_terminal_cells():
+    for level in (None, "", "bold", "unknown", "border"):
+        assert watch.display_level(level, "crit") == "crit"
+        for recovered in ("ok", "notice", "warn", "unknown"):
+            assert watch.display_level(level, recovered) == level
+    for level in ("ok", "notice", "warn", "crit", "accent"):
+        assert watch.display_level(level, "crit") == level

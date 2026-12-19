@@ -24,7 +24,7 @@
   </script>
   <script src="/static/vendor/chart.umd.min.js"></script>
 </head>
-<body class="page min-h-screen bg-ink text-white" x-data="dashboard()" x-init="start()" :class="{light: light}">
+<body class="page min-h-screen bg-ink text-white" x-data="dashboard()" x-init="start()" :class="{light: light, down: level() === 'crit'}">
   <main class="wrap">
     <header class="banner" :data-level="level()" aria-live="polite">
       <div class="brand">

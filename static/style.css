@@ -367,3 +367,13 @@ progress { width: 100%; height: .65rem; accent-color: var(--ok); margin: .8rem 0
 .eta { font-weight: 600; color: var(--text); }
 
 .chip.warning-chip, .light .chip.warning-chip { color: var(--warn); background: rgba(252,211,77,.13); }
+
+/* Down overrides neutral foregrounds and panel edges in either theme.
+   Keep per-metric health colors so working services remain identifiable. */
+body.page.down { --crit: #ff6262; --text: var(--crit); color: var(--text); }
+body.page.down.light { --crit: #b51b25; }
+body.page.down .name { color: var(--text); }
+body.page.down :is(.banner, .card, .strip) {
+  border-color: var(--crit);
+  box-shadow: inset 0 0 0 1px var(--crit);
+}
