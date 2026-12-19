@@ -56,7 +56,7 @@ When the overall status is **Down**, panel outlines and primary text turn red on
 
 Press **D** to switch between the dashboard and details. Showing private information opens details. Smaller windows and multiple validator clients use the compact view to keep individual readings visible.
 
-The client combines overview and validator details side by side when they fit, stacks them in a tall terminal, and uses extra pages only as needed. These previews use the terminal renderer with sample data and privacy enabled. Colors depend on your terminal theme.
+The client combines overview and validator details side by side when they fit, stacks them in a tall terminal, and uses extra pages only as needed. These previews use sample data. Press **P** to show or hide personal details. Colors depend on your terminal theme.
 
 ![Wide terminal showing the overview and validator side by side](terminal-wide.png)
 
@@ -88,10 +88,10 @@ The terminal uses the running dashboard’s loopback API and the port from the c
 
 | Key | Action |
 | --- | --- |
-| D | Toggle large dashboard and details when available in privacy mode |
+| D | Toggle large dashboard and details when available |
 | Right, Down, Space or Tab | Open details or show the next page |
 | Left, Up or Shift+Tab | Previous page |
-| p | Toggle addresses, fee balances and container logs |
+| p | Toggle addresses, balances and validator counts |
 | r | Refresh |
 | q, Escape or Ctrl+C | Quit |
 
@@ -119,7 +119,7 @@ After you edit `.env`, run the update command below. Every other setting, includ
 
 ## Validator activity
 
-Use **Light** or **Dark** to switch themes. **Hide info** requests a redacted snapshot without the hostname, LAN addresses, public IP history, advertised IP, fee recipient addresses and balances, DDNS, container logs or disk paths. Both preferences persist in this browser. Hide the browser address bar separately when sharing your screen. Anyone who can reach the dashboard can still request the regular API.
+Use **Light** or **Dark** to switch themes. **Hide info** requests a redacted snapshot without the hostname, LAN addresses, public IP history, advertised IP, fee recipient addresses, balances, rewards, prices, attester counts, duty totals, DDNS or disk paths. APY stays visible. Raw logs are excluded from both modes. Use Docker locally for logs. Matching counts display once (25), while mismatches show both values (25/26). Both preferences persist in this browser. Hide the browser address bar separately when sharing your screen. Anyone who can reach the dashboard can still request the regular API.
 
 The scheduled count comes from Prysm’s latest epoch schedule. With one validator client the dashboard checks local Prysm metrics on port 8081. When the active and exiting counts match the schedule, it shows scheduled / reported keys and separates pending, deposited and unknown keys. A missing or inconsistent reading leaves only the scheduled count. Set `EXPECTED_VALIDATORS` in `.env` to override the denominator, including for multiple clients. Assigned duties alone cannot confirm that each validator signed.
 

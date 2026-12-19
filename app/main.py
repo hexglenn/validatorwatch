@@ -101,6 +101,10 @@ async def _snapshot() -> dict:
         chain = {}
     await recipients.enrich(containers, network, chain)
     await asyncio.to_thread(activity.collect, host, containers)
+    # Parse logs locally only. Any client can emit identifiers or addresses.
+    for card in containers["containers"]:
+        card.pop("logs", None)
+        card.pop("log_note", None)
     return {
         "reboot_enabled": reboot.installed(),
         "start_targets": reboot.start_targets(),
@@ -146,10 +150,32 @@ def redacted(snapshot: dict) -> dict:
     network["wan"] = {}
     network.get("advertisement", {}).pop("ip", None)
     containers["wallets"] = []
+    network.pop("price", None)
+    fleet = containers.get("fleet", {})
+    # Preserve the warning without embedding counts in the banner.
+    containers["fleet"] = {
+        "alerts": ["Validator schedule needs attention" if msg.startswith("Validators scheduled:") else msg
+                   for msg in fleet.get("alerts", [])],
+        "vote_notices": fleet.get("vote_notices", []),
+        "vote_warnings": fleet.get("vote_warnings", []),
+    }
     network["ddns"] = {"configured": False}
     containers["error"] = None
     for card in containers["containers"]:
-        card.update(name="Hidden", image=None, logs=[], log_note="Logs hidden", detail=None)
+        card.update(name="Hidden", image=None, detail=None)
+        card.pop("logs", None)
+        card.pop("log_note", None)
+        # Allowlist metrics so new reward or account fields stay private.
+        if "prysm" in card:
+            metrics = card["prysm"]
+            card["prysm"] = {k: metrics[k] for k in (
+                "epoch", "epochs", "votes", "vote_levels", "last_inclusion",
+                "last_attestation", "apy", "sample_epochs") if k in metrics}
+            card["prysm"]["attestation"] = {"level": metrics.get("attestation", {}).get("level")}
+        activity = card.get("activity", {})
+        activity.pop("duties", None)
+        for row in activity.get("history", []):
+            row.pop("duties", None)
     for part in chain.values():
         if isinstance(part, dict):
             if part.get("error") or part.get("reachable") is False:

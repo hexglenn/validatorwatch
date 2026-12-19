@@ -117,7 +117,7 @@ def test_ascii_pages(width, height):
                                                logs=[dict(text="secret\x1b[2J" + "x"*200)])]})
     for private in (True, False):
         output = watch.pages(data, private, width, height)
-        assert ("secret" in str(output)) == (not private)
+        assert "secret" not in str(output)
         assert ("somehost" in str(output)) == (not private)
         for _, lines in output:
             assert len(lines) <= height-3
@@ -168,3 +168,15 @@ def test_segment_digits_and_ascii_fallback():
             assert len(rows) <= height and max(map(len, rows)) <= width
             assert set("".join(watch.big_digits(value, width, height, False))) <= set(" #")
     assert set("^_") <= set("".join(watch.big_digits("0", 32, 5)))
+
+
+def test_terminal_private_amounts_and_matching_totals():
+    data = dict(summary={}, containers=dict(fleet=dict(count=25, expected=25), containers=[
+        dict(role="validator", title="Validator", status="running", prysm=dict(count=25, balance=1234567, apy=3.5))]))
+    hidden = str(list(watch.sections(data, True)))
+    shown = str(list(watch.sections(data, False)))
+    assert "PLS" not in hidden and "Scheduled 25" not in hidden and "3.5%" in hidden
+    assert "Scheduled 25" in shown and "25/25" not in shown and "PLS" in shown
+    assert "PLS" not in str(watch.dashboard_lines(data, 132, 41, 100))
+    data["containers"]["fleet"]["expected"] = 26
+    assert "25/26" in str(list(watch.sections(data, False)))

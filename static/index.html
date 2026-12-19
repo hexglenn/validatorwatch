@@ -78,10 +78,10 @@
           </div>
         </div>
       <div class="cards">
-        <article class="card" :data-level="countLevel()">
+        <article class="card" x-show="!hidden" :data-level="countLevel()">
           <p class="label">Scheduled attesters</p>
-          <p class="figure" :class="levelClass(countLevel())" x-text="fleet().count == null ? '—' : fleet().count + (fleet().expected ? '/' + fleet().expected : '')"></p>
-          <p class="hint" x-text="fleet().count == null ? 'No recent schedule' : fleet().expected ? 'Scheduled / ' + fleet().basis : 'Latest Prysm schedule'"></p>
+          <p class="figure" :class="levelClass(countLevel())" x-text="fleet().count == null ? '—' : fleet().count + (fleet().expected && fleet().expected !== fleet().count ? '/' + fleet().expected : '')"></p>
+          <p class="hint" x-text="fleet().count == null ? 'No recent schedule' : fleet().expected && fleet().expected !== fleet().count ? 'Scheduled / ' + fleet().basis : 'Latest Prysm schedule'"></p>
           <p class="hint" x-show="fleet().accounts?.total" x-text="accountLine()"></p>
         </article>
         <article class="card" :data-level="host().maintenance?.reboot ? 'notice' : host().maintenance?.updates ? 'warn' : 'unknown'">
@@ -129,9 +129,9 @@
             <p class="hint">Warnings use cumulative votes since client launch.</p>
           </article>
           <article class="card">
-            <p class="label">Consensus balance</p>
+            <p class="label" x-text="hidden ? 'Voting yield' : 'Consensus balance'"></p>
             <p class="hint"><span x-text="rewardWindow(client.prysm)"></span></p>
-            <template x-for="item in [['Total balance','balance',' PLS'],['Net balance since launch','balance_change',' PLS'],['Voting rewards less penalties','rewards',' PLS'],['Est. daily voting rewards','daily',' PLS/d'],['Est. APY','apy','%']]" :key="item[1]">
+            <template x-for="item in hidden ? [['Est. APY','apy','%']] : [['Total balance','balance',' PLS'],['Net balance since launch','balance_change',' PLS'],['Voting rewards less penalties','rewards',' PLS'],['Est. daily voting rewards','daily',' PLS/d'],['Est. APY','apy','%']]" :key="item[1]">
               <div class="reading">
                 <span x-text="item[0]"></span>
                 <div class="money">
@@ -140,8 +140,8 @@
                 </div>
               </div>
             </template>
-            <p class="hint" x-text="quoteLine()"></p>
-            <p class="hint">Withdrawals can lower the balance. Estimates cover voting only.</p>
+            <p class="hint" x-show="!hidden" x-text="quoteLine()"></p>
+            <p class="hint" x-show="!hidden">Withdrawals can lower the balance. Estimates cover voting only.</p>
           </article>
         </div>
       </template>
@@ -162,8 +162,8 @@
             <article class="card" :data-level="client.activity?.missed ? 'warn' : 'unknown'">
               <p class="label">Missed attestations · 24h</p>
               <p class="figure" :class="client.activity?.missed ? 'level-warn' : 'level-ok'"
-                 x-text="client.activity?.samples ? client.activity.missed + ' / ' + client.activity.duties : '—'"></p>
-              <p class="hint" x-text="client.activity?.samples ? 'Missed / observed duties · ' + client.activity.samples + ' complete epochs' : 'Waiting for complete vote records'"></p>
+                 x-text="client.activity?.samples ? client.activity.missed + (hidden ? '' : ' / ' + client.activity.duties) : '—'"></p>
+              <p class="hint" x-text="client.activity?.samples ? (hidden ? '' : 'Missed / observed duties · ') + client.activity.samples + ' complete epochs' : 'Waiting for complete vote records'"></p>
               <div class="reading" title="Latest successful submission logged by this client. Inclusion is tracked separately.">
                 <span>Last attestation</span>
                 <strong style="font-variant-numeric: tabular-nums" :class="levelClass(client.prysm?.attestation?.level)"
@@ -173,7 +173,7 @@
               <details x-show="client.activity?.missed">
                 <summary>Recent misses</summary>
                 <template x-for="row in client.activity?.history || []" :key="row.epoch">
-                  <div class="reading"><span x-text="'Epoch ' + row.epoch"></span><strong x-text="row.missed + ' / ' + row.duties"></strong></div>
+                  <div class="reading"><span x-text="'Epoch ' + row.epoch"></span><strong x-text="hidden ? row.missed : row.missed + ' / ' + row.duties"></strong></div>
                 </template>
               </details>
             </article>
@@ -375,12 +375,6 @@
             </dl>
             <p class="hint" x-text="containerMeta(card)"></p>
             <p class="hint" x-show="card.detail" x-text="card.detail"></p>
-            <div class="logs">
-              <template x-for="(line, index) in card.logs || []" :key="card.id + '-' + index">
-                <div class="log" :class="line.level === 'error' ? 'log-error' : line.level === 'warn' ? 'log-warn' : ''" x-text="line.text"></div>
-              </template>
-              <p class="log quiet" x-show="!(card.logs || []).length" x-text="card.log_note || 'No log lines'"></p>
-            </div>
           </article>
         </template>
       </div>

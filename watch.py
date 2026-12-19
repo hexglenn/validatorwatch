@@ -60,13 +60,13 @@ def sections(data, private):
     summary, fleet = data["summary"], containers.get("fleet", {})
     maintenance = host.get("maintenance", {})
     total = fmt(fleet.get("count"))
-    if fleet.get("expected"):
+    if fleet.get("expected") and fleet.get("count") != fleet["expected"]:
         total += "/" + str(fleet["expected"])
     alerts = dict.fromkeys(summary.get("vote_notices", []), "notice")
     alerts.update(summary.get("attestation_alerts", {}))
     lines = [("! " + msg, alerts.get(msg, "notice" if msg == summary.get("reboot_notice") else "warn"))
              for msg in summary.get("alerts", [])]
-    lines += [("Scheduled " + total + "   " + (host.get("os", {}).get("name") or "System") + " updates " + fmt(maintenance.get("updates")), "bold"),
+    lines += [(("" if private else "Scheduled " + total + "   ") + (host.get("os", {}).get("name") or "System") + " updates " + fmt(maintenance.get("updates")), "bold"),
               ("CPU " + fmt(host.get("cpu", {}).get("percent"), "%") +
                "   RAM " + fmt(host.get("memory", {}).get("percent"), "%") +
                "   Up " + str(host.get("uptime_label") or "-"), "")]
@@ -102,17 +102,20 @@ def sections(data, private):
         last = m.get("last_attestation")
         age = max(0, int(time.time() - last)) if last else None
         elapsed = f"{age//60}m {age%60}s ago" if age is not None else "None observed"
-        rows = [("Epoch " + fmt(m.get("epoch")) + "  Scheduled " + fmt(m.get("count")) +
-                 "  Pending " + fmt(accounts.get("pending")), "bold")]
+        label = "Epoch " + fmt(m.get("epoch"))
+        if not private:
+            label += "  Scheduled " + fmt(m.get("count")) + "  Pending " + fmt(accounts.get("pending"))
+        rows = [(label, "bold")]
         for key in ("Inclusion", "Source", "Target", "Head"):
             pct = m.get("votes", {}).get(key)
             rows.append((f"{key:<12} {fmt(pct, '%')} since launch",
                          m.get("vote_levels", {}).get(key, "unknown")))
-        rows += [("Balance      " + money(m.get("balance")), ""),
-                 ("Voting/day   " + money(m.get("daily")), ""),
-                 ("Voting APY   " + fmt(m.get("apy"), "%") + "  Last attestation " + elapsed, m.get("attestation", {}).get("level"))]
+        if not private:
+            rows += [("Balance      " + money(m.get("balance")), ""),
+                 ("Voting/day   " + money(m.get("daily")), "")]
+        rows += [("Voting APY   " + fmt(m.get("apy"), "%") + "  Last attestation " + elapsed, m.get("attestation", {}).get("level"))]
         if activity.get("samples"):
-            rows.append((f"Missed 24h   {activity['missed']}/{activity['duties']} observed", "bold"))
+            rows.append((f"Missed 24h   {activity['missed']}" + ("" if private else f"/{activity['duties']} observed"), "bold"))
         if activity:
             totals = activity["totals"]
             rows += [(f"Blocks       {totals.get('chosen',0)} scheduled  {totals.get('submitted',0)} submitted  "
@@ -121,7 +124,7 @@ def sections(data, private):
             for event in activity["recent"]:
                 rows.append((time.strftime("%m-%d %H:%M UTC", time.gmtime(event["at"])) +
                              f"  {event['kind']} #{event['index']}", "warn" if event["kind"] == "failed" else "ok"))
-            rows.extend((f"Epoch {r['epoch']}  missed {r['missed']}/{r['duties']}", "warn") for r in activity["history"])
+            rows.extend((f"Epoch {r['epoch']}  missed {r['missed']}" + ("" if private else f"/{r['duties']}"), "warn") for r in activity["history"])
         yield card["title"], rows
     if not private:
         for wallet in containers.get("wallets", []):
@@ -133,10 +136,7 @@ def sections(data, private):
             yield "Fees", [(wallet["owners"], "bold"), (wallet["address"], ""),
                            (money(wallet.get("balance")), ""), (fmt(wallet.get("percent"), "%") +
                             " toward 32M PLS  Remaining " + money(wallet.get("remaining")), ""), ("ETA " + estimate, "")]
-        for card in cards:
-            if card.get("logs"):
-                yield card["title"] + " logs", [(row["text"], {"error":"crit", "warn":"warn"}.get(row.get("level")))
-                                                for row in reversed(card["logs"])]
+
 
 
 def pages(data, private, width, height, *, columns=True):
@@ -248,7 +248,7 @@ def board_fits(data, width, height):
     return width >= 114 and height >= 34 and sum(c.get("role") == "validator" for c in cards) == 1
 
 
-def dashboard_lines(data, width, height, now, half_blocks=True):
+def dashboard_lines(data, width, height, now, half_blocks=True, private=True):
     """Return bounded, colored cells. Details remain available on the normal pages."""
     output = []
     def put(y, x, label, level=""):
@@ -336,8 +336,12 @@ def dashboard_lines(data, width, height, now, half_blocks=True):
             put(y+offset,x+2,label)
             put(y+offset,x+size-2-len(value),value,level)
 
-    hero_card(0, "Scheduled validators", fmt(count), count_level,
-              "Expected " + fmt(expected) + "  /  Pending " + fmt(fleet.get("accounts",{}).get("pending")))
+    if private:
+        hero_card(0, "Est. voting APY  %", fmt(metrics.get("apy")), "bold", "Voting only")
+    else:
+        hero_card(0, "Scheduled validators", fmt(count), count_level,
+                  ("Expected " + fmt(expected) + "  /  " if expected and expected != count else "") +
+                  "Pending " + fmt(fleet.get("accounts",{}).get("pending")))
     caption = {"crit":"Prolonged gap", "warn":"Submission overdue", "ok":"Since submission"}.get(timing.get("level"), "Waiting for data")
     hero_card(1, "Last attestation  m:ss", elapsed, timing.get("level"), caption)
     inclusion = votes.get("Inclusion")
@@ -353,14 +357,22 @@ def dashboard_lines(data, width, height, now, half_blocks=True):
         ("Uptime",host.get("uptime_label") or "-","bold")])
     rows = [(k,fmt(votes.get(k),"%"),metrics.get("vote_levels", {}).get(k, "unknown")) for k in ("Source","Target","Head")]
     rows += [("Latest epoch",fmt(metrics.get("last_inclusion"),"%"),vote_level(metrics.get("last_inclusion"))),
-             ("Missed 24h",f"{activity['missed']}/{activity['duties']}" if activity.get("samples") else "-",
+             ("Missed 24h",(str(activity["missed"]) if private else f"{activity['missed']}/{activity['duties']}") if activity.get("samples") else "-",
               "warn" if activity.get("missed") else "")]
     table(1,1,"Voting",rows)
-    balance, daily = metrics.get("balance"), metrics.get("daily")
-    table(1,2,"Consensus balance",[
-        ("Balance",money(balance),"bold"),("USD",usd(balance),""),
-        ("Voting/day",money(daily),"bold"),("USD/day",usd(daily),""),
-        ("Est. APY",fmt(metrics.get("apy"),"%"),"bold")])
+    if private:
+        table(1,2,"Client activity",[
+            ("Epochs since launch",fmt(metrics.get("epochs")),""),
+            ("Client uptime",client.get("uptime_label") or "-",""),
+            ("CPU",fmt(client.get("cpu_percent"), "%"),""),
+            ("Memory",client.get("memory_label") or "-",""),
+            ("Restarts",fmt(client.get("restart_count")),"")])
+    else:
+        balance, daily = metrics.get("balance"), metrics.get("daily")
+        table(1,2,"Consensus balance",[
+            ("Balance",money(balance),"bold"),("USD",usd(balance),""),
+            ("Voting/day",money(daily),"bold"),("USD/day",usd(daily),""),
+            ("Est. APY",fmt(metrics.get("apy"),"%"),"bold")])
     table(2,0,"Containers",[(clip(c["title"],14), c.get("status_label") or c.get("status") or "-", c.get("level")) for c in cards[:5]])
     rows = []
     for key, title in (("geth","Geth"),("beacon","Beacon"),("mev","MEV-Boost")):
@@ -376,7 +388,7 @@ def dashboard_lines(data, width, height, now, half_blocks=True):
         ("Submitted",fmt(totals.get("submitted",0)) if activity else "-","ok" if totals.get("submitted") else ""),
         ("Failed",fmt(totals.get("failed",0)) if activity else "-","warn" if totals.get("failed") else ""),
         ("Sync committee",fmt(activity.get("sync")),"ok" if activity.get("sync") else "")])
-    put(height-1,1,"D details   Space / Tab pages   P show private data   R refresh   Q quit","bold")
+    put(height-1,1,"D details   Space / Tab pages   P " + ("show" if private else "hide") + " private data   R refresh   Q quit","bold")
     return output
 
 
@@ -432,13 +444,13 @@ def interactive(screen, port, private):
         if source != private:
             data, error = None, "Refreshing..."
         fits = data and board_fits(data, w, h)
-        board = fits and private and not details
+        board = fits and not details
         # Update the elapsed attestation timer between API polls.
         key = (id(data), private, w, h, error, int(time.time()), board)
         if layout != key:
             if board:
                 encoding = getattr(screen, "encoding", sys.stdout.encoding) or ""
-                cells = dashboard_lines(data, w, h, time.time(), encoding.lower().replace("-", "") == "utf8")
+                cells = dashboard_lines(data, w, h, time.time(), encoding.lower().replace("-", "") == "utf8", private=private)
                 views = [("Dashboard", [])]
             else:
                 views = pages(data, private, w, h) if data else [("Connection", [(error, "warn")])]
@@ -483,7 +495,7 @@ def interactive(screen, port, private):
                     draw(y, line, level)
             draw(h-1, "q quit  <> page  p privacy  Arrows/Space/Tab cycle  r refresh" if w >= 61
                  else "q quit <> page p hide" if not private else "q quit <> page p show", "bold")
-            if fits and private:
+            if fits:
                 draw(h-1, "D dashboard", "accent", w-15)
         screen.refresh()
         key = screen.getch()
@@ -498,7 +510,7 @@ def interactive(screen, port, private):
                 details, index = True, 0
             else:
                 index += 1
-        elif key in (ord("d"), ord("D")) and fits and private:
+        elif key in (ord("d"), ord("D")) and fits:
             details = not details
             index = 0
         elif key in (ord("p"), ord("P")):
@@ -514,7 +526,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=default_port())
     parser.add_argument("--once", action="store_true", help="Print one snapshot and exit")
-    parser.add_argument("--show", action="store_true", help="Include addresses and logs")
+    parser.add_argument("--show", action="store_true", help="Include addresses, counts and balances")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("Invalid port")

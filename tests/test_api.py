@@ -134,3 +134,24 @@ def test_acknowledge_exact_mismatch_and_hide_wallet(monkeypatch):
     assert private.json()["summary"]["title"] == "Healthy"
     ip = "192.0.2.3"
     assert client.get("/api/status", params={"ignore": token}).json()["summary"]["title"] == "Warning"
+
+
+def test_private_metrics_and_no_raw_logs(monkeypatch):
+    _install(monkeypatch)
+    monkeypatch.setattr("app.main.activity.collect", lambda *args: None)
+    monkeypatch.setattr("app.main.collect_containers", lambda settings: dict(
+        available=True, fleet=dict(count=2345, expected=2346, alerts=["Validators scheduled: 2345 of 2346"]),
+        containers=[dict(id="validator", role="validator", title="Validator", status="running", level=OK,
+                         logs=[dict(text="private-key-marker")], prysm=dict(
+                             count=2345, balance=123456789, rewards=45678, apy=3.25,
+                             attestation=dict(count=2345, level="ok"), accounts=dict(total=2346)),
+                         activity=dict(duties=2345, history=[dict(duties=2345, missed=1)]))]))
+    client = TestClient(app)
+    private = client.get("/api/status?private=true")
+    visible = client.get("/api/status")
+    for response in (private, visible):
+        assert response.status_code == 200 and "private-key-marker" not in response.text
+        assert response.json()["containers"]["containers"][0]["prysm"]["apy"] == 3.25
+    assert "Validator schedule needs attention" in private.text
+    for value in ("2345", "2346", "123456789", "45678"):
+        assert value not in str(private.json()["containers"]) and value in visible.text

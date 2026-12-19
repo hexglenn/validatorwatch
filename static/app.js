@@ -473,6 +473,7 @@ function dashboard() {
       }
       if (card.restart_policy) parts.push("Restart policy · " + card.restart_policy);
       if (card.error_lines) parts.push(card.error_lines + " error lines");
+      if (card.warn_lines) parts.push(card.warn_lines + " warning lines");
       if (card.image) parts.push(card.image);
       return parts.join(" · ");
     },
