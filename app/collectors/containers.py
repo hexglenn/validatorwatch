@@ -301,7 +301,8 @@ def _describe(container, spec: dict, log_lines: int) -> dict:
         except Exception:  # noqa: BLE001
             cpu_pct = None
 
-    logs, error_lines, warn_lines, log_note = _logs(container, log_lines)
+    logs, error_lines, warn_lines, log_note, submission = _logs(
+        container, log_lines, spec["role"] == "validator")
     image = ((attrs.get("Config") or {}).get("Image")) or getattr(container, "image", None)
     if not isinstance(image, str):
         image = None
@@ -331,7 +332,7 @@ def _describe(container, spec: dict, log_lines: int) -> dict:
         "oom_killed": oom,
         "error_lines": error_lines,
         "warn_lines": warn_lines,
-        **({"prysm": prysm.collect(container, started)}
+        **({"prysm": prysm.collect(container, started, submission)}
            if spec["role"] == "validator" and status == "running" else {}),
         "logs": logs,
         "log_note": log_note,
@@ -339,19 +340,23 @@ def _describe(container, spec: dict, log_lines: int) -> dict:
     }
 
 
-def _logs(container, log_lines: int) -> tuple[list[dict], int, int, str | None]:
+def _logs(container, log_lines: int, validator=False) -> tuple[list[dict], int, int, str | None, float | None]:
     try:
-        raw = container.logs(tail=log_lines, timestamps=False)
+        raw = container.logs(tail=log_lines, timestamps=validator)
     except Exception:  # noqa: BLE001
-        return [], 0, 0, None
+        return [], 0, 0, None, None
     if isinstance(raw, bytes):
         text = raw.decode("utf-8", "replace")
     else:
         text = str(raw or "")
     lines = [_ANSI.sub("", line).rstrip() for line in text.splitlines() if line.strip()]
     lines = lines[-log_lines:]
+    submission = prysm.last_submission(lines) if validator else None
+    if validator:
+        # Strip the extra Docker timestamp before displaying the original logs.
+        lines = [re.sub(r"^\d{4}-\d\d-\d\dT\S+Z ", "", line) for line in lines]
     kept, note = filter_log_lines(lines)
     classified = [{"text": line, "level": classify_line(line)} for line in kept]
     errors = sum(1 for line in classified if line["level"] == "error")
     warns = sum(1 for line in classified if line["level"] == "warn")
-    return classified, errors, warns, note
+    return classified, errors, warns, note, submission

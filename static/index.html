@@ -131,7 +131,7 @@
           <article class="card">
             <p class="label">Consensus balance</p>
             <p class="hint"><span x-text="rewardWindow(client.prysm)"></span></p>
-            <template x-for="item in [['Total balance','balance',' PLS'],['Net balance since launch','balance_change',' PLS'],['Voting rewards less penalties','rewards',' PLS'],['Est. daily voting rewards','daily',' PLS/d'],['Est. APR','apr','%'],['Est. APY','apy','%']]" :key="item[1]">
+            <template x-for="item in [['Total balance','balance',' PLS'],['Net balance since launch','balance_change',' PLS'],['Voting rewards less penalties','rewards',' PLS'],['Est. daily voting rewards','daily',' PLS/d'],['Est. APY','apy','%']]" :key="item[1]">
               <div class="reading">
                 <span x-text="item[0]"></span>
                 <div class="money">
@@ -164,6 +164,10 @@
               <p class="figure" :class="client.activity?.missed ? 'level-warn' : 'level-ok'"
                  x-text="client.activity?.samples ? client.activity.missed + ' / ' + client.activity.duties : '—'"></p>
               <p class="hint" x-text="client.activity?.samples ? 'Missed / observed duties · ' + client.activity.samples + ' complete epochs' : 'Waiting for complete vote records'"></p>
+              <div class="reading" title="Latest successful submission logged by this client. Inclusion is tracked separately.">
+                <span>Last attestation</span>
+                <strong style="font-variant-numeric: tabular-nums" x-text="attestationAge(client.prysm?.last_attestation)"></strong>
+              </div>
               <details x-show="client.activity?.missed">
                 <summary>Recent misses</summary>
                 <template x-for="row in client.activity?.history || []" :key="row.epoch">
@@ -172,7 +176,7 @@
               </details>
             </article>
             <article class="card">
-              <p class="label">Block proposals · Max</p>
+              <p class="label">Block proposals</p>
               <p class="figure" x-text="client.activity ? (client.activity.totals.submitted || 0) + ' submitted' : '—'"></p>
               <p class="hint" x-show="client.activity" x-text="(client.activity?.totals?.chosen || 0) + ' scheduled · ' + (client.activity?.totals?.failed || 0) + ' failed'"></p>
               <p class="hint" x-text="'Last selection · ' + since(client.activity?.last?.chosen)"></p>
@@ -186,7 +190,7 @@
               </details>
             </article>
             <article class="card" :data-level="client.activity?.sync ? 'ok' : 'unknown'">
-              <p class="label">Sync committee · Max</p>
+              <p class="label">Sync committee</p>
               <p class="figure" :class="client.activity?.sync ? 'level-ok' : ''" x-text="client.activity?.sync == null ? '—' : client.activity.sync + ' active'"></p>
               <p class="hint" x-text="'Last observed selection · ' + since(client.activity?.last?.committee)"></p>
               <p class="hint" x-show="client.activity" x-text="(client.activity?.committee_periods ?? 0) + ' periods observed · ' + (client.activity?.totals?.committee ?? 0) + ' total memberships'"></p>
@@ -221,7 +225,7 @@
                 <p class="hint" x-text="wallet.balance == null ? 'Waiting for synced local geth' : amount(wallet.remaining, ' PLS') + ' remaining ' + usd(wallet.remaining, ' PLS')"></p>
                 <p class="hint eta" x-show="wallet.balance != null" x-text="walletEta(wallet)"></p>
                 <p class="hint" x-show="wallet.eta?.state === 'estimate'"
-                   x-text="amount(wallet.eta?.per_day, ' PLS/day') + ' net over ' + (wallet.eta?.window_days || 0).toFixed(1) + ' days · includes transfers'"></p>
+                   x-text="amount(wallet.eta?.per_day, ' PLS/day') + ' net over ' + sampleWindow(wallet.eta?.window_days) + ' · includes transfers'"></p>
                 <p class="hint" x-text="'Target · 32,000,000 PLS ' + usd(wallet.target, ' PLS') + ' · allow extra for gas'"></p>
               </article>
             </template>

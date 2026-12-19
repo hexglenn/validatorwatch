@@ -37,7 +37,7 @@ def wallet_forecast(db, wallet, now):
         wallet["eta"] = {"state": "ready"}
         return
     span = (now - start) / DAY
-    if span < 1 or count < 18:
+    if now - start < 3600 or count < 2:
         wallet["eta"] = {"state": "learning"}
         return
     rate = (wallet["balance"] - first) / span

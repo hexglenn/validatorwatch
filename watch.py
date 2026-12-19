@@ -97,6 +97,9 @@ def sections(data, private):
             continue
         m, activity = card.get("prysm", {}), card.get("activity", {})
         accounts = m.get("accounts", {})
+        last = m.get("last_attestation")
+        age = max(0, int(time.time() - last)) if last else None
+        elapsed = f"{age//60}m {age%60}s ago" if age is not None else "-"
         rows = [("Epoch " + fmt(m.get("epoch")) + "  Scheduled " + fmt(m.get("count")) +
                  "  Pending " + fmt(accounts.get("pending")), "bold")]
         for key in ("Inclusion", "Source", "Target", "Head"):
@@ -105,14 +108,14 @@ def sections(data, private):
                          "" if pct is None else "warn" if pct <= 90 else "ok"))
         rows += [("Balance      " + money(m.get("balance")), ""),
                  ("Voting/day   " + money(m.get("daily")), ""),
-                 ("Voting APR   " + fmt(m.get("apr"), "%") + "  APY " + fmt(m.get("apy"), "%"), "")]
+                 ("Voting APY   " + fmt(m.get("apy"), "%") + "  Last attestation " + elapsed, "")]
         if activity.get("samples"):
             rows.append((f"Missed 24h   {activity['missed']}/{activity['duties']} observed", "bold"))
         if activity:
             totals = activity["totals"]
-            rows += [(f"Blocks Max   {totals.get('chosen',0)} scheduled  {totals.get('submitted',0)} submitted  "
+            rows += [(f"Blocks       {totals.get('chosen',0)} scheduled  {totals.get('submitted',0)} submitted  "
                       f"{totals.get('failed',0)} failed", ""),
-                     ("Sync committee: " + fmt(activity.get("sync")) + " active  Max: " + fmt(activity.get("committee_periods")) + " periods", "")]
+                     ("Sync committee: " + fmt(activity.get("sync")) + " active  Total: " + fmt(activity.get("committee_periods")) + " periods", "")]
             for event in activity["recent"]:
                 rows.append((time.strftime("%m-%d %H:%M UTC", time.gmtime(event["at"])) +
                              f"  {event['kind']} #{event['index']}", "warn" if event["kind"] == "failed" else "ok"))
@@ -121,7 +124,7 @@ def sections(data, private):
     if not private:
         for wallet in containers.get("wallets", []):
             eta = wallet.get("eta", {})
-            estimate = {"ready": "Target reached", "learning": "Learning (24h minimum)",
+            estimate = {"ready": "Target reached", "learning": "Learning (1h minimum)",
                         "flat": "No net growth", "distant": "Over 100 years"}.get(eta.get("state"), "-")
             if eta.get("state") == "estimate":
                 estimate = f"~{eta['days']:.1f} days, " + time.strftime("%Y-%m-%d UTC", time.gmtime(eta["at"]))
@@ -218,8 +221,8 @@ def interactive(screen, port, private):
         source, data, error = state
         if source != private:
             data, error = None, "Refreshing..."
-        # Reflow longer logs only when data or geometry changes.
-        key = (id(data), private, w, h, error)
+        # Update the elapsed attestation timer between API polls.
+        key = (id(data), private, w, h, error, int(time.time()))
         if layout != key:
             views = pages(data, private, w, h) if data else [("Connection", [(error, "warn")])]
             layout = key

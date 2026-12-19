@@ -11,7 +11,7 @@ def test_counts_and_thresholds(monkeypatch):
     reading = parse(['msg="Schedule for epoch 355804" attesterCount=1234 prefix=client proposerCount=0',
                      'msg="Duties" attesterCount=3', SUMMARY,
                      'msg="Previous epoch aggregated voting summary" correctlyVotedHeadPct="100%"'])
-    assert reading["count"] == 1234 and "apr" not in reading
+    assert reading["count"] == 1234 and "apy" not in reading
     cards = [dict(role="validator", running=True, title="Validator", prysm=reading)]
     monkeypatch.delenv("EXPECTED_VALIDATORS", raising=False)
     assert fleet(cards)["expected"] is None
@@ -28,10 +28,10 @@ def test_balances_and_missing_data():
              "Previous epoch aggregated voting summary epoch=49", SUMMARY]
     data = parse(lines)
     assert data["balance"] == 32003211 and data["daily"] == 2970
-    assert round(data["apr"], 2) == 3.39 and round(data["apy"], 2) == 3.45
+    assert "apr" not in data and round(data["apy"], 2) == 3.45
     assert "balance" not in parse(lines[:1] + lines[2:])
     assert "balance" not in parse(lines[:2] + lines[1:])
-    assert "apr" not in parse([lines[0], SUMMARY.replace("270", "0")])
+    assert "apy" not in parse([lines[0], SUMMARY.replace("270", "0")])
     assert parse(["attesterCount=7"])["count"] is None
 
 
@@ -68,10 +68,10 @@ def test_withdrawal_does_not_turn_earnings_into_losses():
     epoch(48, 32002000, 32002010)
     data = epoch(49, 32000000, 32000012)
     assert data["balance_change"] == -1988 and data["rewards"] == 22
-    assert data["daily"] == 2970 and data["apr"] > 0 and data["apy"] > 0
+    assert data["daily"] == 2970 and data["apy"] > 0
     assert epoch(49, 32000000, 32000012)["sample_epochs"] == 2
     loss = epoch(51, 32000012, 32000001)
-    assert loss["sample_epochs"] == 1 and loss["apr"] < 0 and loss["daily"] < 0
+    assert loss["sample_epochs"] == 1 and loss["apy"] < 0 and loss["daily"] < 0
 
 
 def test_metrics_count_pending_and_ignore_duplicates(monkeypatch):
@@ -98,7 +98,7 @@ def test_live_shape_after_payout():
                      'Vote summary since launch attestationsInclusionPct="90%" numberOfEpochs=39 pctChangeCombinedBalance="-0.00168%"']
     data = parse(readings)
     assert data["rewards"] == 53 and data["balance_change"] == -447
-    assert data["daily"] > 0 and data["apr"] > 0
+    assert data["daily"] > 0 and data["apy"] > 0
     assert data["votes"]["Inclusion"] == 90 and data["last_inclusion"] == 100
 
 
@@ -117,3 +117,35 @@ def test_detect_host_distribution_and_notice(tmp_path):
     primary.parent.mkdir()
     primary.write_text('NAME=Ubuntu\nPRETTY_NAME="Ubuntu 24.04 LTS"\n')
     assert distribution(tmp_path)["name"] == "Ubuntu"
+
+
+def test_submission_uses_docker_utc_and_new_logs_during_cache(monkeypatch):
+    from datetime import datetime, timezone
+    from app.collectors import containers, prysm
+    monkeypatch.setattr(prysm, "_CACHE", {})
+    lines = [
+        '2025-01-01T00:00:00.000000000Z time="other" msg="Submitted new attestations" slot=123',
+        '2025-01-01T00:00:02.000000000Z msg="Submitted new aggregate attestations"',
+        '2025-01-01T00:00:03Z msg="Failed to submit attestation"',
+    ]
+    epoch = 1735689600
+    assert prysm.last_submission(lines) == epoch
+    assert prysm.last_submission(lines[1:]) is None
+
+    class Validator:
+        id = "mock-validator"
+        def logs(self, **options):
+            assert options["timestamps"]
+            return "\n".join(lines).encode()
+
+    client = Validator()
+    first = prysm.collect(client, None)
+    assert first["last_attestation"] == epoch
+    lines.append('2025-01-01T00:00:10Z msg="Submitted new attestation"')
+    output, _, _, _, recent = containers._logs(client, 25, True)
+    assert recent == epoch + 10 and "2025-01" not in str(output)
+    assert prysm.collect(client, None, recent)["last_attestation"] == recent
+    assert prysm.collect(client, None)["last_attestation"] == recent
+    assert first["last_attestation"] == epoch
+    restart = datetime.fromtimestamp(epoch + 12, timezone.utc)
+    assert "last_attestation" not in prysm.collect(client, restart, recent)

@@ -81,8 +81,12 @@ def test_projection_waits_for_data_and_separates_recipients():
     for hour in range(25):
         wallet.update(balance=100+hour, remaining=148-hour)
         activity.update(db, {}, dict(wallets=[wallet]), hour*3600)
-        if hour < 24:
+        if hour == 0:
+            activity.update(db, {}, dict(wallets=[wallet]), 3599)
             assert wallet["eta"]["state"] == "learning"
+        if hour == 1:
+            assert wallet["eta"]["state"] == "estimate"
+            assert wallet["eta"]["per_day"] == 24
     assert wallet["eta"]["per_day"] == 24
     assert wallet["eta"]["at"] == 86400 + 124*3600
     wallet.update(balance=80, remaining=192)

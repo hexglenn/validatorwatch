@@ -8,6 +8,8 @@ import time
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 
+from app.text import parse_docker_time
+
 # PulseChain mainnet inherits 32 slots per epoch and sets SecondsPerSlot to 10.
 EPOCH = 32 * 10
 VOTES = {
@@ -122,8 +124,7 @@ def parse(lines, history=None):
     periods = 365 * 86400 / EPOCH
     rate = float(reward / capital)
     result.update(sample_epochs=len(sample), rewards=float(reward),
-                  daily=float(reward / len(sample)) * 86400 / EPOCH,
-                  apr=rate * periods * 100)
+                  daily=float(reward / len(sample)) * 86400 / EPOCH)
     try:
         apy = math.expm1(math.log1p(rate) * periods) * 100
         if math.isfinite(apy):
@@ -189,17 +190,47 @@ def local_statuses():
     return {}
 
 
-def collect(container, started):
+def last_submission(lines):
+    """Only successful individual/batched submissions, never aggregates or schedules."""
+    for line in reversed(lines):
+        if "Submitted new attestation" not in line:
+            continue
+        prefix, _, message = line.partition(" ")
+        if not re.search(r'(?:^|(?:^|\s)msg=")Submitted new attestations?(?:"|\s|$)', message):
+            continue
+        # Docker prefixes are UTC, independent of Prysm's display timezone.
+        stamp = parse_docker_time(prefix)
+        if stamp and stamp.tzinfo:
+            return stamp.timestamp()
+    return None
+
+
+def collect(container, started, recent=None):
     """Bound Docker I/O, expire old schedules and invalidate cache on restart."""
     now = time.time()
     key = (getattr(container, "id", None), started)
     checked, result, history = _CACHE.get(key, (0, {}, {}))
+    # Merge the normal dashboard log tail every poll, even between larger scans.
+    # The cache key includes the launch time, so restarts clear the timer.
+    minimum = started.timestamp() if started else 0
+    previous = result.get("last_attestation")
+
+    def with_submission(metrics, *candidates):
+        valid = [t for t in (previous, recent, *candidates)
+                 if t is not None and minimum <= t <= time.time()]
+        return dict(metrics, last_attestation=max(valid)) if valid else metrics
+
     if 0 <= now - checked < 60:
+        result = with_submission(result)
+        _CACHE[key] = checked, result, history
         return result
+    scanned = None
     try:
         since = max(int(now - 3 * EPOCH), int(started.timestamp()) if started else 0)
-        raw = container.logs(since=since, tail=20000, timestamps=False)
-        result = parse(raw.decode(errors="replace").splitlines(), history)
+        raw = container.logs(since=since, tail=20000, timestamps=True)
+        lines = raw.decode(errors="replace").splitlines()
+        scanned = last_submission(lines)
+        result = parse(lines, history)
         if result.get("count") is not None and "," not in os.getenv("CONTAINER_VALIDATOR", ""):
             statuses = local_statuses()
             if statuses.get("assigned") == result["count"]:
@@ -212,6 +243,7 @@ def collect(container, started):
         result = {}
     if len(_CACHE) > 64:
         _CACHE.clear()
+    result = with_submission(result, scanned)
     _CACHE[key] = now, result, history
     return result
 

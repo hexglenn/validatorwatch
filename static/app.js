@@ -9,6 +9,7 @@ function dashboard() {
     countdown: 10,
     refreshSeconds: 10,
     updatedAt: null,
+    tick: Date.now(),
     cpuHist: [],
     memHist: [],
     labels: [],
@@ -33,11 +34,23 @@ function dashboard() {
         match:"Advertised IP matches", mismatch:ad.ignored ? "IP mismatch ignored" : "Advertised IP differs"};
       return (label[ad.state] || "Advertisement unavailable") + (ad.ip ? " · " + ad.ip : "");
     },
+    sampleWindow(days) {
+      return days < 1 ? (days * 24).toFixed(1) + " hours" : days?.toFixed(1) + " days";
+    },
+    attestationAge(at) {
+      if (!Number.isFinite(at)) return "None observed";
+      // Anchor to the snapshot clock so an SSH or LAN viewer's clock skew
+      // cannot shift host log times. Tick independently of network requests.
+      const server = Date.parse(this.data?.generated_at);
+      const now = Number.isFinite(server) ? server + (this.tick - this.updatedAt) : this.tick;
+      const seconds = Math.max(0, Math.floor(now / 1000 - at));
+      return Math.floor(seconds / 60) + "m " + seconds % 60 + "s ago";
+    },
     walletEta(wallet) {
       const e = wallet.eta;
       if (wallet.ready) return "Target reached";
       if (!e) return "Target date unavailable";
-      if (e.state === "learning") return "Estimating after 24h of balance readings";
+      if (e.state === "learning") return "Estimating after 1h of balance readings";
       if (e.state === "flat") return "No target date · balance is flat or falling";
       if (e.state === "distant") return "Over 100 years at current net growth";
       const left = e.days < 1 ? "under a day" : e.days === 1 ? "1 day" : Math.ceil(e.days) + " days";
@@ -190,6 +203,7 @@ function dashboard() {
       } catch { /* Private browsing can disable storage. */ }
       this.refresh();
       this.timer = setInterval(() => {
+        this.tick = Date.now();
         if (this.loading) return;
         this.countdown -= 1;
         if (this.countdown <= 0) this.refresh();
@@ -273,7 +287,7 @@ function dashboard() {
         this.data = snapshot;
         this.celebrate();
         this.error = "";
-        this.updatedAt = Date.now();
+        this.updatedAt = this.tick = Date.now();
         this.refreshSeconds = this.data.refresh_seconds || 10;
         this.countdown = this.refreshSeconds;
         this.pushHistory();
