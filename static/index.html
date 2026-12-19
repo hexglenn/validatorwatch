@@ -81,10 +81,10 @@
           </div>
         </div>
       <div class="cards">
-        <article class="card" x-show="!hidden" :data-level="countLevel()">
+        <article class="card" :data-level="countLevel()">
           <p class="label">Scheduled attesters</p>
-          <p class="figure" :class="levelClass(countLevel())" x-text="fleet().count == null ? '—' : fleet().count + (fleet().expected && fleet().expected !== fleet().count ? '/' + fleet().expected : '')"></p>
-          <p class="hint" x-text="fleet().count == null ? 'No recent schedule' : fleet().expected && fleet().expected !== fleet().count ? 'Scheduled / ' + fleet().basis : 'Latest Prysm schedule'"></p>
+          <p class="figure" :class="levelClass(countLevel())" x-text="hidden ? 'Hidden' : fleet().count == null ? '—' : fleet().count + (fleet().expected && fleet().expected !== fleet().count ? '/' + fleet().expected : '')"></p>
+          <p class="hint" x-show="!hidden" x-text="fleet().count == null ? 'No recent schedule' : fleet().expected && fleet().expected !== fleet().count ? 'Scheduled / ' + fleet().basis : 'Latest Prysm schedule'"></p>
           <p class="hint" x-show="fleet().accounts?.total" x-text="accountLine()"></p>
         </article>
         <article class="card" :data-level="host().maintenance?.reboot ? 'notice' : host().maintenance?.updates ? 'warn' : 'unknown'">
@@ -95,10 +95,26 @@
           <div x-cloak x-show="data?.reboot_enabled">
             <p class="hint" x-show="!localControl()">Use the configured HTTPS address on port 8091 or an SSH tunnel for host controls.</p>
             <div class="tools restart" x-show="localControl()">
-              <button type="button" :disabled="rebootBusy" @click="$refs.rebootDialog.showModal()">Restart host…</button>
+              <button type="button" x-show="data?.update_status" :disabled="rebootBusy || data?.update_status === 'running'" @click="$refs.updateDialog.showModal()">Install updates…</button>
+              <button type="button" :disabled="rebootBusy || data?.update_status === 'running'" @click="$refs.rebootDialog.showModal()">Restart host…</button>
             </div>
             <p class="hint" role="status" x-text="rebootMessage"></p>
+            <p class="hint" role="status" x-text="({running:'Installing updates…',completed:'Last upgrade completed. Pending counts may take time to refresh.',failed:'Upgrade failed. Check sudo journalctl -u validatorwatch-updates.service'})[data?.update_status] || ''"></p>
           </div>
+          <dialog x-ref="updateDialog" class="restart-dialog" @close="$refs.updateCode.value = ''">
+            <form @submit.prevent="installUpdates()">
+              <h2>Install host updates?</h2>
+              <p>Refresh APT and upgrade installed packages. Services including Docker may restart and interrupt voting. This action does not request a host reboot.</p>
+              <p class="hint">On the validator host, run <code>sudo cat /etc/validatorwatch/reboot.code</code></p>
+              <label>Host confirmation code
+                <input type="password" x-ref="updateCode" required autocomplete="off" pattern="[0-9a-f]{32}" maxlength="32">
+              </label>
+              <div class="tools">
+                <button type="button" autofocus @click="$refs.updateDialog.close()">Cancel</button>
+                <button type="submit" :disabled="rebootBusy">Install updates</button>
+              </div>
+            </form>
+          </dialog>
           <dialog x-ref="rebootDialog" class="restart-dialog" @close="$refs.rebootCode.value = ''">
             <form @submit.prevent="restartHost()">
               <h2>Restart host?</h2>
@@ -133,13 +149,13 @@
             <p class="hint">Warnings use cumulative votes since client launch.</p>
           </article>
           <article class="card">
-            <p class="label" x-text="hidden ? 'Voting yield' : 'Consensus balance'"></p>
+            <p class="label" >Consensus balance</p>
             <p class="hint"><span x-text="rewardWindow(client.prysm)"></span></p>
-            <template x-for="item in hidden ? [['Est. APY','apy','%']] : [['Total balance','balance',' PLS'],['Net balance since launch','balance_change',' PLS'],['Voting rewards less penalties','rewards',' PLS'],['Est. daily voting rewards','daily',' PLS/d'],['Est. APY','apy','%']]" :key="item[1]">
+            <template x-for="item in [['Total balance','balance',' PLS'],['Net balance since launch','balance_change',' PLS'],['Voting rewards less penalties','rewards',' PLS'],['Est. daily voting rewards','daily',' PLS/d'],['Est. APY','apy','%']]" :key="item[1]">
               <div class="reading">
                 <span x-text="item[0]"></span>
                 <div class="money">
-                  <strong x-text="amount(client.prysm?.[item[1]], item[2])"></strong>
+                  <strong x-text="hidden && item[1] !== 'apy' ? 'Hidden' : amount(client.prysm?.[item[1]], item[2])"></strong>
                   <small x-show="usd(client.prysm?.[item[1]], item[2])" x-text="usd(client.prysm?.[item[1]], item[2])"></small>
                 </div>
               </div>
@@ -189,6 +205,7 @@
               <p class="figure" x-text="client.activity ? (client.activity.month?.submitted || 0) + ' submitted' : '—'"></p>
               <p class="hint" x-show="client.activity" x-text="(client.activity?.month?.chosen || 0) + ' scheduled · ' + (client.activity?.month?.failed || 0) + ' failed'"></p>
               <p class="hint" x-show="client.activity?.year" x-text="'365 days · ' + (client.activity?.year?.submitted || 0) + ' submitted · ' + (client.activity?.year?.chosen || 0) + ' scheduled · ' + (client.activity?.year?.failed || 0) + ' failed'"></p>
+              <p class="hint" x-show="!hidden && client.activity?.oldest_block" x-text="client.activity?.oldest_block ? 'Earliest recorded submission · ' + new Date(client.activity.oldest_block * 1000).toLocaleDateString() : ''"></p>
               <p class="hint" x-text="'Last selection · ' + since(client.activity?.last?.chosen)"></p>
               <p class="hint" x-text="'Last submission · ' + since(client.activity?.last?.submitted)"></p>
               <p class="hint level-ok" x-show="client.prysm?.proposal_slots?.length" x-text="'Assigned slots · ' + (client.prysm?.proposal_slots || []).join(', ')"></p>
@@ -211,7 +228,7 @@
       </template>
 
       </div>
-      <div class="panel-group" :style="{order: panelOrder.indexOf('fees')}" x-show="!hidden">
+      <div class="panel-group" :style="{order: panelOrder.indexOf('fees')}">
         <div class="panel-heading">
           <h2 class="section-title">Fee recipients · Next validator</h2>
           <div class="panel-actions">
@@ -219,6 +236,16 @@
             <button type="button" aria-label="Move Fee recipients · Next validator down" :disabled="!neighbor('fees', 1)" @click="movePanel('fees', 1, $el)">↓</button>
           </div>
         </div>
+      <template x-if="hidden">
+        <div class="cards">
+          <template x-for="(wallet,i) in data?.containers?.wallets || []" :key="i">
+            <article class="card">
+              <p class="label" x-text="wallet.owners"></p>
+              <p class="hint" x-text="'Target · 32,000,000 PLS ' + usd(wallet.target, ' PLS') + ' · allow extra for gas'"></p>
+            </article>
+          </template>
+        </div>
+      </template>
       <template x-if="!hidden">
         <div>
 
@@ -385,7 +412,7 @@
             </dl>
             <p class="hint" x-text="containerMeta(card)"></p>
             <p class="hint" x-show="card.detail" x-text="card.detail"></p>
-            <template x-if="!hidden && card.role !== 'validator'">
+            <template x-if="!hidden && card.filtered_logs">
               <div class="logs">
                 <template x-for="(line, index) in card.logs || []" :key="index">
                   <div class="log" :class="'log-' + line.level" x-text="line.text"></div>

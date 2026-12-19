@@ -56,8 +56,26 @@ async def request_reboot(request: Request):
     return await _request(request, None)
 
 
-async def _request(request, role):
+def update_status():
+    if not Path("/host/etc/systemd/system/validatorwatch-updates.service").is_file():
+        return None
+    try:
+        status = Path("/host/run/validatorwatch-updates.status").read_text().strip()
+        if status in ("running", "completed", "failed"):
+            return status
+    except OSError:
+        pass
+    return "idle"
+
+
+async def request_updates(request: Request):
+    return await _request(request, None, updating=True)
+
+
+async def _request(request, role, updating=False):
     action = "confirm-start-" + role if role else "confirm-reboot"
+    if updating:
+        action = "confirm-updates"
     host = request.headers.get("host", "")
     scheme = request.scope["scheme"]
     loopback = (scheme == "http" and request.client and request.client.host == "127.0.0.1"
@@ -72,7 +90,9 @@ async def _request(request, role):
     code = await request.body()
     if not re.fullmatch(b"[0-9a-f]{32}", code):
         raise HTTPException(403, "Invalid confirmation code.")
-    if role:
+    if updating:
+        code = b"updates:" + code
+    elif role:
         name = "mev-boost" if role == "mevboost" else role
         code = b"start:" + name.encode() + b":" + code
     try:
@@ -83,6 +103,10 @@ async def _request(request, role):
         raise HTTPException(403, "Invalid confirmation code.")
     if reply == b"busy":
         raise HTTPException(409, "Another host action is in progress.")
+    if updating:
+        if reply == b"queued":
+            return {"status": "queued"}
+        raise HTTPException(409, "Updates unavailable. Check the installed host helper and APT service.")
     if role:
         if reply == b"started":
             return {"status": "started"}

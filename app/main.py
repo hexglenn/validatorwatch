@@ -118,13 +118,12 @@ async def _snapshot() -> dict:
                 finished = sum(slot // 32 == epoch for slot in outcomes)
                 selected = assigned > finished and (head is None or head // 32 <= epoch)
             card["prysm"]["selected"] = selected
-        if card.get("role") == "validator":
-            card.pop("logs", None)
-            card.pop("log_note", None)
-        else:
-            card["logs"] = display_logs(card.get("logs", []))
+        card["logs"] = display_logs(card.get("logs", []))
+        card["filtered_logs"] = True
+        card.pop("log_note", None)
     return {
         "reboot_enabled": reboot.installed(),
+        "update_status": reboot.update_status(),
         "start_targets": reboot.start_targets(),
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "version": __version__,
@@ -137,6 +136,7 @@ async def _snapshot() -> dict:
     }
 
 
+app.post("/api/updates", status_code=202)(reboot.request_updates)
 app.post("/api/start/{role}")(reboot.request_start)
 app.post("/api/reboot", status_code=202)(reboot.request_reboot)
 
@@ -167,8 +167,12 @@ def redacted(snapshot: dict) -> dict:
         disk.update(path=f"Disk {i+1}", label="Disk", note=None)
     network["wan"] = {}
     network.get("advertisement", {}).pop("ip", None)
-    containers["wallets"] = []
-    network.pop("price", None)
+    # Preserve the cards, never the private account data or progress.
+    containers["wallets"] = [dict(owners=w["owners"], target=w["target"])
+                             for w in containers.get("wallets", [])]
+    price = network.pop("price", {}) or {}
+    if containers["wallets"] and price.get("usd"):
+        network["price"] = {"usd": price["usd"]}
     fleet = containers.get("fleet", {})
     # Preserve the warning without embedding counts in the banner.
     containers["fleet"] = {
@@ -193,6 +197,7 @@ def redacted(snapshot: dict) -> dict:
                                                if k in ("level", "reason")}
         activity = card.get("activity", {})
         activity.pop("first_submission", None)
+        activity.pop("oldest_block", None)
         activity.pop("duties", None)
         for row in activity.get("history", []):
             row.pop("duties", None)

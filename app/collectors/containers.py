@@ -364,14 +364,18 @@ def _logs(container, log_lines: int, validator=False) -> tuple[list[dict], int, 
 
 # Only fixed event names and numeric operational fields can leave the host.
 # Free text, addresses, URLs and even arbitrary msg= values can expose identity.
-_LOG_EVENTS = ("Imported new chain segment", "Chain head was updated", "Forkchoice requested sync",
+_LOG_EVENTS = ("Submitted new attestations", "Submitted new attestation",
+               "Submitted new aggregate attestations", "Submitted new block", "Failed to propose block",
+               "Failed to submit attestation", "Schedule for epoch", "Duties schedule",
+               "Previous epoch voting summary", "Previous epoch aggregated voting summary",
+               "Vote summary since launch", "Imported new chain segment", "Chain head was updated", "Forkchoice requested sync",
                "Looking for peers", "Synced new block", "Finished applying state transition",
                "Processed attestations", "Connected peers", "Peer summary", "Synced to",
                "Received block", "New slot", "Block validated", "Delivering payload",
                "Received bid", "Best bid", "No bid", "getHeader", "getPayload",
                "registerValidator", "Connection refused", "Context deadline exceeded")
 _LOG_STATS = re.compile(r"(?<![\w])(?:slot|epoch|number|block|blocks|peers|connected|inbound|outbound|"
-                        r"txs|attestations|validators|finalizedEpoch|headSlot|status|statusCode)="
+                        r"attesterCount|proposerCount|numberOfEpochs|txs|attestations|validators|finalizedEpoch|headSlot|status|statusCode)="
                         r'"?(\d{1,12})(?="?(?:\s|$))', re.I)
 
 

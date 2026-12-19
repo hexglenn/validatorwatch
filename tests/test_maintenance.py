@@ -98,3 +98,18 @@ def test_confirmed_reboot_repairs_policy_skips_exited(monkeypatch):
     assert host.preflight(repair=True) == [("validator",180), ("geth",300)]
     assert calls == ["beacon", "validator"]
     assert all(value == "always" for value in policies.values())
+
+
+def test_update_request_is_distinct_from_reboot(monkeypatch):
+    monkeypatch.setattr(reboot, "installed", lambda: True)
+    async def send(code):
+        assert code == b"updates:" + b"a"*32
+        return b"queued"
+    monkeypatch.setattr(reboot, "send_code", send)
+    url = "http://127.0.0.1:8090"
+    c = TestClient(app, base_url=url, client=("127.0.0.1", 45000))
+    headers = {"Origin": url, "X-ValidatorWatch-Action": "confirm-reboot"}
+    assert c.post("/api/updates", headers=headers, content="a"*32).status_code == 403
+    headers["X-ValidatorWatch-Action"] = "confirm-updates"
+    assert c.post("/api/updates", headers=headers, content="a"*32).json() == {"status":"queued"}
+    assert c.post("/api/reboot", headers=headers, content="a"*32).status_code == 403

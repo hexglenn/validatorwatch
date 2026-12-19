@@ -251,7 +251,7 @@ Disk alerts use the host mount, not the container's own writable layer. If `/` i
 
 ## Security
 
-- The default bind is `0.0.0.0`. Any machine that can open port 8090 on this host can read unredacted metrics. Show info returns only recognized event names, timestamps and numeric operational fields for non-validator logs. No log lines appear in private mode. There is no login. That is the trade-off for opening the page from other machines on the LAN.
+- The default bind is `0.0.0.0`. Any machine that can open port 8090 on this host can read unredacted metrics. Show info returns only recognized event names, timestamps and numeric operational fields for all client logs. No log lines appear in private mode. There is no login. That is the trade-off for opening the page from other machines on the LAN.
 - Do not port-forward this to the WAN. Keep the port on the admin LAN. Set `BIND_ADDRESS=127.0.0.1` when the page should stay on this machine, and use an SSH tunnel from elsewhere.
 - There is no CORS header. A website in the same browser cannot read the API from another origin.
 - `docker.sock` is root-equivalent on the host. This process only lists, inspects, reads logs, and reads one-shot stats. The optional local bridge can ask the host helper to start registered containers or perform an ordered reboot. A read-only mount is still a privileged read of the engine. If the engine rejects calls on a `:ro` socket, mount it without `:ro`. That does not make the socket safer; it only lets the API connection write its requests.

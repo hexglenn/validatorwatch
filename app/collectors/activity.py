@@ -128,6 +128,7 @@ def update(db, host, containers, now):
         card["activity"] = dict(
             samples=len(rows), missed=int(sum(x[1] for x in rows)), duties=int(sum(x[2] for x in rows)),
             history=[dict(epoch=i, missed=int(v), duties=int(t)) for i, v, t in rows if v][:12],
+            oldest_block=min((e[3] for e in events if e[0] == "submitted"), default=None),
             **windows, first_submission=first_seen, totals=totals, last=last, recent=recent, sync=sync, committee_periods=periods)
 
 

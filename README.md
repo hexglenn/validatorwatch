@@ -119,7 +119,7 @@ After you edit `.env`, run the update command below. Every other setting, includ
 
 ## Validator activity
 
-Use **Light** or **Dark** to switch themes. **Hide info** requests a redacted snapshot without the hostname, LAN addresses, public IP history, advertised IP, fee recipient addresses, balances, rewards, prices, attester counts, duty totals, DDNS or disk paths. APY stays visible. Show info restores filtered operational log entries for Geth, Beacon and MEV-Boost. Validator logs and arbitrary log text stay local. The first observed submission date appears only with Show info. Matching counts display once (25), while mismatches show both values (25/26). Both preferences persist in this browser. Hide the browser address bar separately when sharing your screen. Anyone who can reach the dashboard can still request the regular API.
+Use **Light** or **Dark** to switch themes. **Hide info** requests a redacted snapshot without the hostname, LAN addresses, public IP history, advertised IP, fee recipient addresses, balances, rewards, prices, attester counts, duty totals, DDNS or disk paths. APY stays visible. Show info restores filtered operational entries for all clients including Validator. Raw text, keys and addresses stay out of the log panel. Private cards retain their layout and show only the public target and its USD equivalent for fee recipients. The first observed submission date appears only with Show info. Matching counts display once (25), while mismatches show both values (25/26). Both preferences persist in this browser. Hide the browser address bar separately when sharing your screen. Anyone who can reach the dashboard can still request the regular API.
 
 The scheduled count comes from Prysm’s latest epoch schedule. With one validator client the dashboard checks local Prysm metrics on port 8081. When the active and exiting counts match the schedule, it shows scheduled / reported keys and separates pending, deposited and unknown keys. A missing or inconsistent reading leaves only the scheduled count. Set `EXPECTED_VALIDATORS` in `.env` to override the denominator, including for multiple clients. Assigned duties alone cannot confirm that each validator signed.
 
@@ -163,6 +163,10 @@ sudo docker logs --timestamps validator 2>&1 | docker compose exec -T validatorw
 ```
 
 See [collection and retention details](docs/TECHNICAL.md#local-observations).
+
+## Install host updates
+
+On an APT host with controls enabled, refresh the helper with `sudo bash ops/enable-reboot.sh` after pulling this version. **Install updates** appears before **Restart host** over configured LAN HTTPS or loopback. Confirm with the same host code. The fixed systemd job runs APT update and upgrade without removals, keeps existing configuration files on conflict, and never requests a reboot. Package scripts may restart Docker or other services and interrupt voting. Schedule maintenance accordingly. Start and reboot requests are blocked while updates run. Check `sudo journalctl -u validatorwatch-updates.service` for results if disconnected. Pending counts use the host cache and may lag.
 
 ## Start a stopped container
 

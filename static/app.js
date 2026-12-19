@@ -133,6 +133,28 @@ function dashboard() {
       return (location.hostname === "127.0.0.1" && location.protocol === "http:") ||
         (location.protocol === "https:" && location.port === "8091");
     },
+    async installUpdates() {
+      if (this.rebootBusy || !this.localControl() || !this.data?.update_status) return;
+      const code = this.$refs.updateCode.value;
+      this.$refs.updateCode.value = "";
+      this.$refs.updateDialog.close();
+      this.rebootBusy = true;
+      this.rebootMessage = "Requesting updates…";
+      try {
+        const response = await fetch("/api/updates", {
+          method: "POST", redirect: "error", cache: "no-store",
+          headers: {"X-ValidatorWatch-Action":"confirm-updates"}, body: code
+        });
+        const result = await response.json();
+        this.rebootMessage = response.ok && result.status === "queued" ?
+          "Updates queued." : result.detail || "Check the host journal.";
+      } catch {
+        this.rebootMessage = "Connection lost. Check the update service before retrying.";
+      } finally {
+        this.rebootBusy = false;
+        this.refresh();
+      }
+    },
     async restartHost() {
       if (this.rebootBusy || !this.localControl() || !this.data?.reboot_enabled) return;
       const code = this.$refs.rebootCode.value;
@@ -159,8 +181,7 @@ function dashboard() {
 
     panelOrder: ["activity", "history", "fees", "host", "containers", "chain"],
     neighbor(key, step) {
-      const shown = this.panelOrder.filter(k => !(k === "fees" && this.hidden) &&
-        !(k === "history" && !this.clients().length));
+      const shown = this.panelOrder.filter(k => !(k === "history" && !this.clients().length));
       return shown[shown.indexOf(key) + step];
     },
     movePanel(key, step, button) {
@@ -265,6 +286,8 @@ function dashboard() {
             !snapshot.containers?.containers?.some(c => c.id === this.startFor && c.status === "running")) {
           this.startMessage = "Container no longer running. Check its logs.";
         }
+        if (this.rebootMessage === "Updates queued." && snapshot.update_status !== "idle")
+          this.rebootMessage = "";
         this.data = snapshot;
         this.celebrate();
         this.error = "";

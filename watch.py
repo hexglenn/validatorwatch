@@ -139,7 +139,7 @@ def sections(data, private):
         yield card["title"], rows
     if not private:
         for card in cards:
-            if card.get("role") != "validator" and card.get("logs"):
+            if card.get("filtered_logs") and card.get("logs"):
                 yield card["title"] + " logs", [(row["text"], {"error":"crit", "warn":"warn"}.get(row.get("level")))
                                                 for row in reversed(card["logs"])]
         for wallet in containers.get("wallets", []):
@@ -352,7 +352,7 @@ def dashboard_lines(data, width, height, now, half_blocks=True, private=True):
             put(y+offset,x+size-2-len(value),value,level)
 
     if private:
-        hero_card(0, "Est. voting APY  %", fmt(metrics.get("apy")), "bold", "Voting only")
+        hero_card(0, "Scheduled validators", "Hidden", "bold", "Privacy mode")
     else:
         hero_card(0, "Scheduled validators", fmt(count), count_level,
                   ("Expected " + fmt(expected) + "  /  " if expected and expected != count else "") +
@@ -376,12 +376,10 @@ def dashboard_lines(data, width, height, now, half_blocks=True, private=True):
               "warn" if activity.get("missed") else "")]
     table(1,1,"Voting",rows)
     if private:
-        table(1,2,"Client activity",[
-            ("Epochs since launch",fmt(metrics.get("epochs")),""),
-            ("Client uptime",client.get("uptime_label") or "-",""),
-            ("CPU",fmt(client.get("cpu_percent"), "%"),""),
-            ("Memory",client.get("memory_label") or "-",""),
-            ("Restarts",fmt(client.get("restart_count")),"")])
+        table(1,2,"Consensus balance",[
+            ("Balance", "Hidden", ""), ("USD", "Hidden", ""),
+            ("Voting/day", "Hidden", ""), ("USD/day", "Hidden", ""),
+            ("Est. APY",fmt(metrics.get("apy"),"%"),"bold")])
     else:
         balance, daily = metrics.get("balance"), metrics.get("daily")
         table(1,2,"Consensus balance",[

@@ -59,6 +59,26 @@ ProtectSystem=full
 RuntimeMaxSec=20min
 UNIT
 chmod 0644 /etc/systemd/system/validatorwatch-reboot.socket /etc/systemd/system/validatorwatch-reboot@.service
+# Package management needs a separate service. Keep the socket helper
+# sandboxed and give it only one fixed systemd job to start.
+if [[ -x /usr/bin/apt-get ]]; then
+cat > /etc/systemd/system/validatorwatch-updates.service <<'UNIT'
+[Unit]
+Description=ValidatorWatch confirmed host package updates
+[Service]
+Type=oneshot
+TimeoutStartSec=infinity
+Environment=DEBIAN_FRONTEND=noninteractive
+StandardInput=null
+StandardOutput=journal
+StandardError=journal
+ExecStartPre=/usr/bin/python3 -I /etc/validatorwatch/reboot_host.py update-begin
+ExecStart=/usr/bin/apt-get -o APT::Update::Error-Mode=any update
+ExecStart=/usr/bin/apt-get -y --no-remove -o Dpkg::Options::=--force-confold upgrade
+ExecStopPost=/usr/bin/python3 -I /etc/validatorwatch/reboot_host.py update-end
+UNIT
+chmod 0644 /etc/systemd/system/validatorwatch-updates.service
+fi
 systemctl daemon-reload
 systemctl enable --now validatorwatch-reboot.socket
 echo "Enabled. Retrieve your private confirmation code with sudo cat /etc/validatorwatch/reboot.code"

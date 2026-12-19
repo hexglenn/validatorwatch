@@ -131,6 +131,7 @@ def test_acknowledge_exact_mismatch_and_hide_wallet(monkeypatch):
     token = first["network"]["advertisement"]["id"]
     private = client.get("/api/status", params={"ignore": token, "private": True})
     assert ip not in private.text and addr not in private.text
+    assert private.json()["containers"]["wallets"] == [{"owners":"Beacon","target":32000000}]
     assert private.json()["summary"]["title"] == "Healthy"
     ip = "192.0.2.3"
     assert client.get("/api/status", params={"ignore": token}).json()["summary"]["title"] == "Warning"
@@ -162,12 +163,13 @@ def test_filtered_logs_and_private_first_submission(monkeypatch):
     monkeypatch.setattr("app.main.activity.collect", lambda *args: None)
     monkeypatch.setattr("app.main.collect_containers", lambda settings: dict(available=True, containers=[
         dict(id="validator",role="validator",title="Validator",level=OK,
-             activity=dict(first_submission=12345), logs=[dict(text="slot=777",level="info")]),
+             activity=dict(first_submission=12345), logs=[dict(text="Submitted new attestation slot=777 pubkey=secretkey",level="info")]),
         dict(id="geth",role="geth",title="Geth",level=OK,
              logs=[dict(text="Imported new chain segment number=852 address=private123",level="info")])]))
     client = TestClient(app)
     public = client.get("/api/status").text
     private = client.get("/api/status?private=true").text
     assert "number=852" in public and "number=852" not in private
-    assert "private123" not in public and "slot=777" not in public
+    assert "private123" not in public and "slot=777" in public and "secretkey" not in public
+    assert "slot=777" not in private
     assert "first_submission" in public and "first_submission" not in private

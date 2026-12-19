@@ -1,5 +1,6 @@
 """Allowlisted host actions for systemd socket activation. No shell or caller-supplied arguments."""
 import json
+import os
 import secrets
 import signal
 import subprocess
@@ -161,6 +162,15 @@ def start(name):
     return "started" if inspect(ident)["State"]["Status"] == "running" else "failed"
 
 
+UPDATE_UNIT = "validatorwatch-updates.service"
+
+
+def update_busy():
+    # systemd tracks the job even if upgrading Docker disconnects the browser.
+    return run(SYSTEMCTL, "show", "-p", "ActiveState", "--value", UPDATE_UNIT) in (
+        "activating", "active", "deactivating", "reloading")
+
+
 def main():
     import fcntl
     signal.alarm(5)
@@ -168,7 +178,10 @@ def main():
     # Legacy reboot requests contain only the code. A prefixed start request
     # cannot be mistaken for reboot by an old helper.
     target = None
-    if code.startswith(b"start:"):
+    updating = code.startswith(b"updates:")
+    if updating:
+        code = code[len(b"updates:"):]
+    elif code.startswith(b"start:"):
         _, name, code = code.split(b":", 2)
         target = name.decode("ascii")
     expected = Path("/etc/validatorwatch/reboot.code").read_bytes().strip()
@@ -183,6 +196,17 @@ def main():
             print("busy", flush=True)
             return
         try:
+            available = Path("/etc/systemd/system", UPDATE_UNIT).is_file()
+            if available and update_busy():
+                print("busy", flush=True)
+                return
+            if updating:
+                if not available or not Path("/usr/bin/apt-get").is_file():
+                    print("unsupported", flush=True)
+                    return
+                run(SYSTEMCTL, "--no-block", "start", UPDATE_UNIT)
+                print("queued", flush=True)
+                return
             if target is not None:
                 print(start(target), flush=True)
                 return
@@ -196,4 +220,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    # Local service hooks only. The socket accepts no arguments or commands.
+    if sys.argv[1:] in (["update-begin"], ["update-end"]):
+        result = "running" if sys.argv[1] == "update-begin" else (
+            "completed" if os.getenv("SERVICE_RESULT") == "success" else "failed")
+        Path("/run/validatorwatch-updates.status").write_text(result)
+    else:
+        main()
