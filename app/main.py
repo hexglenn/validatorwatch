@@ -102,6 +102,7 @@ async def _snapshot() -> dict:
     await recipients.enrich(containers, network, chain)
     await asyncio.to_thread(activity.collect, host, containers)
     for card in containers["containers"]:
+        card.pop("_archive", None)
         metrics = card.get("prysm", {})
         if metrics:
             # Never mutate the collector cache or serialize internal tuple keys.

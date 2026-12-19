@@ -74,7 +74,7 @@ def update(db, host, containers, now):
     for card in containers.get("containers", []):
         if card.get("role") != "validator":
             continue
-        metrics = card.get("prysm", {})
+        metrics = card.get("_archive") or card.get("prysm", {})
         client = card["id"]
         def record(kind, idx, value, total=0, stamp=None):
             db.execute("""INSERT INTO observations VALUES(?,?,?,?,?,?)

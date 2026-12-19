@@ -20,6 +20,7 @@ VOTES = {
 }
 FIELD = re.compile(r'\b(\w+)="?([^"\s%]+)')
 _CACHE = {}
+_STOPPED = {}
 
 
 def number(value):
@@ -233,6 +234,30 @@ def retained_events(lines, now):
     return first, events
 
 
+def stopped_history(container, finished):
+    """Read a final bounded tail once per exit. Never use it for live status."""
+    key = (container.id, finished)
+    if key in _STOPPED:
+        return _STOPPED[key]
+    try:
+        raw = container.logs(tail=20000, timestamps=True)
+        lines = raw.decode(errors="replace").splitlines()
+        now = time.time()
+        first, events = retained_events(lines, now)
+        parsed = parse(lines)
+        times = parsed["_vote_times"]
+        misses = {i: pair for i, pair in parsed["misses"].items()
+                  if times.get(i) and now - 86400 <= times[i] <= now}
+        archive = dict(_first=first, _events=events, misses=misses, _vote_times=times)
+    except Exception:
+        # A concurrent prune can remove the container during this read.
+        return {}
+    if len(_STOPPED) >= 16:
+        _STOPPED.clear()
+    _STOPPED[key] = archive
+    return archive
+
+
 def miss_limits(count):
     """Policy per additional key, rounded to nearest whole miss (ties down)."""
     extra = count - 1
@@ -338,12 +363,14 @@ def collect(container, started, recent=None, tail=()):
         return result
     scanned = None
     try:
-        since = 0 if not checked else max(int(now - 3 * EPOCH), int(minimum))
+        # Re-scan retained history after a monitoring gap or failed Docker read.
+        recover = not checked or now - checked > 3 * EPOCH or result.get("_retry")
+        since = 0 if recover else max(int(now - 3 * EPOCH), int(minimum))
         raw = container.logs(since=since, tail=20000, timestamps=True)
         lines = raw.decode(errors="replace").splitlines()
-        first, events = retained_events(lines, now) if not checked else (None, {})
+        first, events = retained_events(lines, now) if recover else (None, {})
         scanned = last_submission(lines)
-        if not checked:
+        if recover:
             # Older launches can supply history but never live health or timers.
             lines = [line for line in lines if max(minimum, now - 3600) <= (log_time(line) or 0) <= now]
         result = parse(lines, history)
@@ -358,7 +385,7 @@ def collect(container, started, recent=None, tail=()):
                 result["accounts"] = statuses
     except Exception:
         # Metrics failures must not suppress container status or the ordinary log tail.
-        result = {}
+        result = {"_retry": True}
     if len(_CACHE) > 64:
         _CACHE.clear()
     result = with_submission(result, scanned)

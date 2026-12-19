@@ -131,3 +131,22 @@ def test_proposal_schedule_refreshes_cached_metrics(monkeypatch):
     lines.append("2025-01-01T00:00:01Z Schedule for epoch 101 attesterCount=12 proposerCount=1")
     result = prysm.collect(Client(), started, tail=[{"text":lines[-1]}])
     assert result["schedules"] == {101:1}
+
+
+def test_exit_history_survives_container_replacement(monkeypatch):
+    from app.collectors import containers
+    monkeypatch.setattr(prysm, "_STOPPED", {})
+    class Exited:
+        id = "old-id"
+        attrs = {"State": {"Status": "exited", "FinishedAt": "2025-01-01T00:00:05Z"}}
+        def logs(self, **options):
+            return (b"2025-01-01T00:00:00Z Submitted new attestation slot=1\n"
+                    b"2025-01-01T00:00:01Z Submitted new block slot=2\n")
+    spec = dict(id="validator", role="validator", name="validator")
+    card = containers._describe(Exited(), spec, 10)
+    assert "prysm" not in card
+    db = sqlite3.connect(":memory:")
+    for current in (card, card, dict(spec, running=True, prysm={})):
+        activity.update(db, {}, dict(containers=[current]), 1735689610)
+        assert current["activity"]["month"]["submitted"] == 1
+        assert current["activity"]["first_submission"] == 1735689600

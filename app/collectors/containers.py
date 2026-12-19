@@ -334,6 +334,8 @@ def _describe(container, spec: dict, log_lines: int) -> dict:
         "warn_lines": warn_lines,
         **({"prysm": prysm.collect(container, started, submission, logs)}
            if spec["role"] == "validator" and status == "running" else {}),
+        **({"_archive": prysm.stopped_history(container, finished)}
+           if spec["role"] == "validator" and status in ("exited", "dead") else {}),
         "logs": logs,
         "log_note": log_note,
         "detail": detail,
