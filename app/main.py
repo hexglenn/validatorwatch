@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import __version__
+from app import __version__, reboot
 from app.collectors.chain import collect_chain
 from app.collectors.containers import collect_containers
 from app.collectors.host import collect_host
@@ -71,6 +71,7 @@ async def _snapshot() -> dict:
         }
         chain = {}
     return {
+        "reboot_enabled": reboot.installed(),
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "version": __version__,
         "refresh_seconds": settings.refresh_seconds,
@@ -80,6 +81,9 @@ async def _snapshot() -> dict:
         "network": network,
         "chain": chain,
     }
+
+
+app.post("/api/reboot", status_code=202)(reboot.request_reboot)
 
 
 @app.get("/api/status")
@@ -149,4 +153,5 @@ def main() -> None:
         port=settings.port,
         log_level="info",
         access_log=False,
+        proxy_headers=False,
     )

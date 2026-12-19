@@ -17,6 +17,35 @@ function dashboard() {
     hidden: false,
     light: false,
     requestId: 0,
+    rebootBusy: false,
+    rebootMessage: "",
+
+    localControl() {
+      return location.hostname === "127.0.0.1" && location.protocol === "http:";
+    },
+    async restartHost() {
+      if (this.rebootBusy || !this.localControl() || !this.data?.reboot_enabled) return;
+      const code = this.$refs.rebootCode.value;
+      this.$refs.rebootCode.value = "";
+      this.$refs.rebootDialog.close();
+      this.rebootBusy = true;
+      this.rebootMessage = "Checking Docker and client restart policies…";
+      try {
+        const response = await fetch("/api/reboot", {
+          method: "POST", redirect: "error", cache: "no-store",
+          headers: {"X-ValidatorWatch-Action":"confirm-reboot"}, body: code
+        });
+        const result = await response.json();
+        if (response.status === 202 && result.status === "accepted") {
+          this.rebootMessage = "Shutdown accepted. Reconnect after reboot and verify all clients.";
+          return;
+        }
+        this.rebootMessage = result.detail || "Check the host journal before retrying.";
+        this.rebootBusy = false;
+      } catch {
+        this.rebootMessage = "Connection lost. Verify the host before trying again.";
+      }
+    },
 
     start() {
       try {
@@ -68,6 +97,19 @@ function dashboard() {
       return count === 0 || count < expected ? "warn" : "ok";
     },
     voteLevel(n) { return n == null ? "unknown" : n <= 90 ? "warn" : "ok"; },
+    usd(n, unit) {
+      const price = this.net().price?.usd;
+      if (unit === "%" || !Number.isFinite(n) || !price) return "";
+      const value = n * price;
+      return "≈ " + value.toLocaleString("en-US", {style:"currency", currency:"USD",
+        maximumFractionDigits: Math.abs(value) < 0.01 ? 6 : 2}) + (unit.endsWith("/d") ? "/d" : "");
+    },
+    quoteLine() {
+      const q = this.net().price;
+      if (!q?.usd) return "USD quote unavailable";
+      return "1 PLS ≈ $" + q.usd.toPrecision(5) + " · " + q.source + " · " +
+        new Date(q.at * 1000).toISOString().slice(11,16) + " UTC";
+    },
     amount(n, unit) {
       if (!Number.isFinite(n)) return "—";
       return n.toLocaleString(undefined, {maximumFractionDigits: unit === "%" ? 2 : 4}) + unit;

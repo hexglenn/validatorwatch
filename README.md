@@ -1,8 +1,10 @@
 # ValidatorWatch
 
-ValidatorWatch is a status page for one PulseChain validator machine. It shows whether the PC, geth, the beacon, the validator client, and mev-boost are up, plus peer counts, the public IP, and a simple internet check. It only watches the machine it runs on. It does not restart your clients.
+ValidatorWatch is a status page for one PulseChain validator machine. It shows whether the PC, geth, the beacon, the validator client, and mev-boost are up, plus peer counts, the public IP, and a simple internet check. It only watches the machine it runs on. Host reboot is disabled unless you install the optional helper separately.
 
-![ValidatorWatch dashboard](image.jpg)
+![ValidatorWatch dashboard with illustrative sample data](image.jpg)
+
+*Sample data with optional host controls enabled.*
 
 ## Install
 
@@ -63,6 +65,30 @@ The scheduled count comes from Prysm’s latest epoch schedule. With one validat
 The banner shows **Healthy**, **Warning**, **Down** or **Unknown**. Ubuntu’s reboot request and cumulative inclusion, source, target or head rates at or below 90% produce warnings. A critical condition takes priority. The Ubuntu package count is cached and its age appears beside it.
 
 **Net balance since launch** can fall when rewards are withdrawn. Daily voting rewards, APR and APY use only attestation rewards minus penalties from complete recent epochs. These estimates exclude proposals, sync committees, execution fees and MEV. A dash means unavailable. See [calculation details](docs/TECHNICAL.md#pulsechain-readings).
+
+USD values use a recent PLS quote from CoinGecko or a WPLS/USDC estimate from DEX Screener. The card shows the source and time. These are current conversions, including for the historical balance change. Set `PLS_USD=off` to disable public price requests.
+
+## Optional host reboot
+
+This feature is for Ubuntu with systemd, Docker Engine and the standard `validator`, `beacon` and `geth` names. The dashboard shows each container’s restart policy. Check that Docker starts on boot and all three policies are `always`. Confirm the host can boot unattended, any chain storage mounts automatically and SSH will be available after boot. You may miss duties during maintenance.
+
+After updating the dashboard, run the following on the host once. The setup checks prerequisites and installs a root-owned helper. It leaves Docker policies unchanged and does not initiate a reboot.
+
+```bash
+cd ~/validatorwatch
+sudo bash ops/enable-reboot.sh
+sudo cat /etc/validatorwatch/reboot.code
+```
+
+Keep the confirmation code private. On your remote computer, open an SSH tunnel using your Ubuntu username and host address. Use remote port 8090 unless you changed it.
+
+```bash
+ssh -N -L 127.0.0.1:18090:127.0.0.1:8090 user@validator-host
+```
+
+Keep the terminal open. Visit [the forwarded dashboard](http://127.0.0.1:18090) in your browser. Under **Ubuntu updates**, choose **Restart host**, enter the helper code and confirm. Never enter your sudo password in the dashboard. Direct LAN requests cannot trigger a reboot. Keep the dashboard port off the public internet.
+
+The helper checks all three clients again, stops validator, beacon and geth in order, and requests a reboot. It keeps containers and images intact. Reconnect the tunnel after boot and verify container status, peers, sync and new attestations. Docker restarts clients independently and does not guarantee readiness or startup order. See the [recovery notes](docs/TECHNICAL.md#reboot-helper).
 
 ## Optional MEV-Boost
 

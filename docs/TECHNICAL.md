@@ -4,7 +4,7 @@ Day-to-day install, the dashboard URL, and stopping or updating are in the [READ
 
 ValidatorWatch is a single-container status page for one PulseChain validator PC. Leave it open in a browser. It shows whether that machine, its four client containers, its public address, and its path to the internet are fine.
 
-It watches the host it runs on. It does not scrape a fleet and it does not restart anything.
+It watches the host it runs on. Monitoring is local. Reboot requires a separately installed host helper and confirmation.
 
 The page listens on every interface, port 8090. On the validator machine that is `http://127.0.0.1:8090`. From another machine on the LAN, use that host's address and the same port. It shows:
 
@@ -254,7 +254,7 @@ Disk alerts use the host mount, not the container's own writable layer. If `/` i
 - The default bind is `0.0.0.0`. Any machine that can open port 8090 on this host can read metrics and container logs. Logs can contain validator pubkeys. There is no login. That is the trade-off for opening the page from other machines on the LAN.
 - Do not port-forward this to the WAN. Keep the port on the admin LAN. Set `BIND_ADDRESS=127.0.0.1` when the page should stay on this machine, and use an SSH tunnel from elsewhere.
 - There is no CORS header. A website in the same browser cannot read the API from another origin.
-- `docker.sock` is root-equivalent on the host. This process only lists, inspects, reads logs, and reads one-shot stats. It has no start, stop, or exec routes. A read-only mount is still a privileged read of the engine. If the engine rejects calls on a `:ro` socket, mount it without `:ro`. That does not make the socket safer; it only lets the API connection write its requests.
+- `docker.sock` is root-equivalent on the host. This process only lists, inspects, reads logs, and reads one-shot stats. Only the optional local reboot bridge can request an ordered stop from the host helper. A read-only mount is still a privileged read of the engine. If the engine rejects calls on a `:ro` socket, mount it without `:ro`. That does not make the socket safer; it only lets the API connection write its requests.
 - Mounting the host root at `/host` is how disk free space is measured. The process can then read host files, including paths you did not mean to expose. Mount only the chain data directory and set `DATA_DIR` if you want a narrower view. The app does not open validator keystores or password files on purpose.
 - The k3s Deployment drops the service-account token (`automountServiceAccountToken: false`). It does not need the Kubernetes API.
 
@@ -340,4 +340,20 @@ Each client retains up to 270 consecutive complete epochs of aggregate totals in
 
 For one client, `VALIDATOR_METRICS_PORT` defaults to 8081. Set it to 0 to disable collection. The collector queries only loopback and reads the [validator_statuses gauge](https://gitlab.com/pulsechaincom/prysm-pulse/-/blob/master/validator/client/metrics.go). Only counts are returned. Reported keys include unknown, deposited, pending, active, exiting and other statuses. Prysm can retain obsolete metrics after a wallet change. Check that the total matches your wallet or set `EXPECTED_VALIDATORS` manually. The dashboard suppresses automatic totals if active plus exiting differs from the scheduled count. Keep the metrics endpoint private.
 
-Ubuntu reports pending packages via `/var/lib/update-notifier/updates-available` and reboot requests via `/run/reboot-required` under the host mount. Missing or unrecognized English update counts display as unavailable. ValidatorWatch never runs apt or reboots the host. Cache age measures file modification time.
+Ubuntu reports pending packages via `/var/lib/update-notifier/updates-available` and reboot requests via `/run/reboot-required` under the host mount. Missing or unrecognized English update counts display as unavailable. Monitoring never runs apt or triggers a reboot automatically. Cache age measures file modification time.
+
+## Price and reward interpretation
+
+The public price requests contain no validator keys or wallet addresses. The service caches results for five minutes and omits conversions after 30 minutes. CoinGecko supplies its update timestamp. The DEX Screener fallback uses the response date and the highest-liquidity WPLS pool paired with bridged USDC on PulseChain. The response date does not establish the last trade time. The quoted value can differ from an executable price.
+
+Consensus withdrawals reduce the validator balance and pay the withdrawal address. Execution tips and builder payments can go to the configured fee recipient. The addresses may differ. The dashboard does not read either wallet or include those receipts in voting estimates. Do not add withdrawn principal or previously counted rewards to earnings again.
+
+## Reboot helper
+
+The optional [systemd socket](https://www.freedesktop.org/software/systemd/man/252/systemd.socket.html) listens on a root-only Unix socket under /run, reachable via the existing /host bind mount. No sudoers changes or privileged container are needed. The Docker socket already provides root-equivalent access. Only run trusted code on this machine. Never expose the management path through a reverse proxy.
+
+The browser requires a loopback URL, exact same-origin POST and confirmation header. The host independently checks a random 128-bit code. The code is reusable and stored under /etc/validatorwatch with mode 0600. No shell commands or container names come from HTTP. Rerun setup after reviewing helper changes to install a new version. To rotate the code, run `sudo python3 -I -c 'import secrets, pathlib; pathlib.Path("/etc/validatorwatch/reboot.code").write_text(secrets.token_hex(16))'` with the existing protected file. To disable requests, run `sudo systemctl disable --now validatorwatch-reboot.socket`.
+
+The helper serializes requests and checks that docker.service is enabled, each required container is running, auto-removal is disabled, and its [restart policy](https://docs.docker.com/engine/containers/start-containers-automatically/) is always. The checks cannot prove boot success. The stop timeouts are 180, 180 and 300 seconds respectively. Docker can force termination after a timeout. A failed stop or unexpected exit code aborts the reboot and triggers a best-effort restart in reverse order. MEV-Boost follows its own Docker restart policy during host shutdown.
+
+An accepted request means the preflight succeeded. In case of interruption, inspect `sudo journalctl -u 'validatorwatch-reboot@*' --since '30 minutes ago'` and `sudo docker ps -a` before retrying. Verify execution and consensus sync before resuming signing. Never start a duplicate validator with the same keys.

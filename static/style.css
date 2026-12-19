@@ -305,3 +305,19 @@ body.light {
 .light .name, .light .log { color: var(--text); }
 .light .log-error, .light .chip { color: var(--crit); }
 .light .log-warn, .light .note { color: var(--warn); }
+
+.money { text-align: right; min-width: 0; overflow-wrap: anywhere; }
+.money strong { color: var(--text); }
+.money small { display: block; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.restart { margin-top: .85rem; }
+.restart-dialog {
+  margin: auto; width: min(92vw, 28rem); padding: 1.5rem; color: var(--text);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 1rem;
+}
+.restart-dialog::backdrop { background: #000a; }
+.restart-dialog h2 { font-size: 1.25rem; font-weight: 650; }
+.restart-dialog p { margin: 1rem 0; color: var(--muted); }
+.restart-dialog input { display: block; margin: .4rem 0 1rem; width: 100%; padding: .6rem; border: 1px solid var(--line); background: var(--bg); }
+.restart-dialog .tools button[type=submit] { color: var(--crit); }
+.restart button:disabled { opacity: .55; }

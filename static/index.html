@@ -77,6 +77,26 @@
           <p class="figure" :class="host().maintenance?.updates ? 'level-warn' : ''" x-text="host().maintenance?.updates ?? '—'"></p>
           <p class="hint" x-text="host().maintenance?.age_hours == null ? 'Update cache unavailable' : 'Pending · cache updated ' + host().maintenance.age_hours + 'h ago'"></p>
           <p class="hint level-warn" x-show="host().maintenance?.reboot">Reboot recommended</p>
+          <div x-cloak x-show="data?.reboot_enabled">
+            <p class="hint" x-show="!localControl()">Use an SSH tunnel to restart this host.</p>
+            <div class="tools restart" x-show="localControl()">
+              <button type="button" :disabled="rebootBusy" @click="$refs.rebootDialog.showModal()">Restart host…</button>
+            </div>
+            <p class="hint" role="status" x-text="rebootMessage"></p>
+          </div>
+          <dialog x-ref="rebootDialog" class="restart-dialog" @close="$refs.rebootCode.value = ''">
+            <form @submit.prevent="restartHost()">
+              <h2>Restart Ubuntu?</h2>
+              <p>Voting will pause. Stop validator, beacon and geth in order, then reboot the host. This may take more than 11 minutes. The SSH tunnel will disconnect.</p>
+              <label>Host confirmation code
+                <input type="password" x-ref="rebootCode" required autocomplete="off" pattern="[0-9a-f]{32}" maxlength="32">
+              </label>
+              <div class="tools">
+                <button type="button" autofocus @click="$refs.rebootDialog.close()">Cancel</button>
+                <button type="submit" :disabled="rebootBusy">Stop clients and reboot</button>
+              </div>
+            </form>
+          </dialog>
         </article>
       </div>
       <template x-for="client in clients()" :key="client.id">
@@ -102,9 +122,13 @@
             <template x-for="item in [['Total balance','balance',' PLS'],['Net balance since launch','balance_change',' PLS'],['Voting rewards less penalties','rewards',' PLS'],['Est. daily voting rewards','daily',' PLS/d'],['Est. APR','apr','%'],['Est. APY','apy','%']]" :key="item[1]">
               <div class="reading">
                 <span x-text="item[0]"></span>
-                <strong x-text="amount(client.prysm?.[item[1]], item[2])"></strong>
+                <div class="money">
+                  <strong x-text="amount(client.prysm?.[item[1]], item[2])"></strong>
+                  <small x-show="usd(client.prysm?.[item[1]], item[2])" x-text="usd(client.prysm?.[item[1]], item[2])"></small>
+                </div>
               </div>
             </template>
+            <p class="hint" x-text="quoteLine()"></p>
             <p class="hint">Withdrawals can lower the balance. Estimates cover voting only.</p>
           </article>
         </div>

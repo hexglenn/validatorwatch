@@ -25,6 +25,8 @@ from pathlib import Path
 
 import httpx
 
+from app.collectors.price import quote
+
 from app.config import Settings, get_settings
 from app.health import OK, UNKNOWN, WARN, internet_level
 from app.text import short_error
@@ -272,10 +274,13 @@ def reset_wan_cache() -> None:
 
 async def collect_network(settings: Settings | None = None) -> dict:
     settings = settings or get_settings()
+    price = {}
     timeout = httpx.Timeout(settings.http_timeout)
     try:
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, headers=_HEADERS) as client:
-            wan, checks = await asyncio.gather(_wan(client, settings), _probes(settings.http_timeout))
+            wan, checks, price = await asyncio.gather(
+                _wan(client, settings), _probes(settings.http_timeout), quote(client)
+            )
     except Exception as exc:  # noqa: BLE001
         wan = _wan_fallback(short_error(exc), settings.wan_state_path)
         checks = [
@@ -287,6 +292,7 @@ async def collect_network(settings: Settings | None = None) -> dict:
     level = internet_level(checks)
     online = any(item.get("ok") for item in checks)
     return {
+        "price": price,
         "wan": wan,
         "internet": {"level": level, "online": online, "checks": checks},
         "ddns": ddns,
