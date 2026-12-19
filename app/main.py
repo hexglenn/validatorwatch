@@ -100,6 +100,7 @@ async def _snapshot() -> dict:
     await asyncio.to_thread(activity.collect, host, containers)
     return {
         "reboot_enabled": reboot.installed(),
+        "start_targets": reboot.start_targets(),
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "version": __version__,
         "refresh_seconds": settings.refresh_seconds,
@@ -111,6 +112,7 @@ async def _snapshot() -> dict:
     }
 
 
+app.post("/api/start/{role}")(reboot.request_start)
 app.post("/api/reboot", status_code=202)(reboot.request_reboot)
 
 

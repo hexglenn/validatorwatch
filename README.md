@@ -1,6 +1,6 @@
 # ValidatorWatch
 
-ValidatorWatch is a status page for one PulseChain validator machine. It shows whether the PC, geth, the beacon, the validator client, and mev-boost are up, plus peer counts, the public IP, and a simple internet check. It only watches the machine it runs on. Host reboot is disabled unless you install the optional helper separately.
+ValidatorWatch is a status page for one PulseChain validator machine. It shows whether the PC, geth, the beacon, the validator client, and mev-boost are up, plus peer counts, the public IP, and a simple internet check. It only watches the machine it runs on. Host control is disabled unless you install the optional helper separately.
 
 ![ValidatorWatch dashboard with illustrative sample data](image.jpg)
 
@@ -36,6 +36,22 @@ From another computer on your network, open `http://<that-machine-ip>:8090`. The
 
 There is no login. Do not forward this port to the internet. If another machine on your LAN cannot connect, allow the port from your own subnet only. The [technical notes](docs/TECHNICAL.md) have a ufw example.
 
+## Terminal dashboard
+
+Run `validatorwatch` from your home directory or any SSH shell. The installer links the command into `~/.local/bin` and preserves existing commands. If your current shell has not picked up that directory, run `~/.local/bin/validatorwatch` or `python3 ~/validatorwatch/watch.py`. Ubuntu Python 3 provides the terminal libraries. No desktop or pip installation is needed.
+
+The terminal uses the running dashboard’s loopback API and the port from the checkout’s `.env`. Use `--port 8090` to override it. Each refresh takes a new reading about every ten seconds. The display wraps and paginates on resize. Overview comes first, followed by validator duties and earnings. Private mode is on by default.
+
+| Key | Action |
+| --- | --- |
+| Right, Down, Space or Tab | Next page |
+| Left, Up or Shift+Tab | Previous page |
+| p | Toggle addresses, fee balances and container logs |
+| r | Refresh |
+| q, Escape or Ctrl+C | Quit |
+
+Use `validatorwatch --once` for a plain ASCII snapshot. Piping the command also selects this mode. Add `--show` only if the output can safely contain personal information. Terminal monitoring is read-only. Use the web dashboard for operations.
+
 ## Configuration
 
 Settings live in `~/validatorwatch/.env`. The usual names for a single validator are already filled in:
@@ -62,7 +78,7 @@ Use **Light** or **Dark** to switch themes. **Hide info** requests a redacted sn
 
 The scheduled count comes from Prysm’s latest epoch schedule. With one validator client the dashboard checks local Prysm metrics on port 8081. When the active and exiting counts match the schedule, it shows scheduled / reported keys and separates pending, deposited and unknown keys. A missing or inconsistent reading leaves only the scheduled count. Set `EXPECTED_VALIDATORS` in `.env` to override the denominator, including for multiple clients. Assigned duties alone cannot confirm that each validator signed.
 
-The banner shows **Healthy**, **Warning**, **Down** or **Unknown**. Ubuntu’s reboot request and cumulative inclusion, source, target or head rates at or below 90% produce warnings. A critical condition takes priority. The Ubuntu package count is cached and its age appears beside it.
+The banner shows **Healthy**, **Notice**, **Warning**, **Down** or **Unknown**. Ubuntu’s reboot request produces a lime-green **Notice**. Cumulative inclusion, source, target or head rates at or below 90% produce warnings. A critical condition takes priority. The Ubuntu package count is cached and its age appears beside it.
 
 **Net balance since launch** can fall when rewards are withdrawn. Daily voting rewards, APR and APY use only attestation rewards minus penalties from complete recent epochs. These estimates exclude proposals, sync committees, execution fees and MEV. A dash means unavailable. See [calculation details](docs/TECHNICAL.md#pulsechain-readings).
 
@@ -83,6 +99,16 @@ Docker Compose enables background sampling even while the browser is closed. Ope
 - **Disk free** estimates time remaining from up to seven days of readings. It needs at least 24 hours of data and warns when a disk could fill within 14 days. Large downloads or cleanup can temporarily skew the trend.
 
 See [collection and retention details](docs/TECHNICAL.md#local-observations).
+
+## Start a stopped container
+
+Use the same [host setup and SSH tunnel](#optional-host-reboot) as reboot. If the earlier reboot helper is already installed, rerun `sudo bash ops/enable-reboot.sh` once after the update. It preserves your code and registers current Docker IDs. Review the containers before registration. Repeat registration after replacing a container or adding MEV-Boost.
+
+On the loopback dashboard, **Start** replaces the status badge on a registered exited container. It starts only that existing container. Running, paused, restarting or missing clients have no action. Enter the same host confirmation code for each attempt. Verify the resulting logs and health.
+
+1. Start **geth** first. **Beacon** requires geth to be running.
+2. **MEV-Boost** can start independently. Check it before signing if you rely on a builder.
+3. **Validator** requires running dependencies and a fresh, synced, non-optimistic beacon on local REST port 3500. Confirm that the original slashing protection database is intact and that the keys are inactive everywhere else. If you cannot verify this, leave it stopped. A local check cannot detect every other signer. See [duplicate signing risks](https://docs.ethstaker.org/help/slashing-explained/).
 
 ## Optional host reboot
 

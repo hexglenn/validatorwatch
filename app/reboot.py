@@ -30,14 +30,40 @@ async def send_code(code):
         await writer.wait_closed()
 
 
+def start_targets():
+    import json
+    if not installed():
+        return []
+    try:
+        pins = json.loads(Path("/host/etc/validatorwatch/containers.json").read_text())
+    except (OSError, ValueError):
+        return []
+    names = {"geth": "geth", "beacon": "beacon", "validator": "validator", "mevboost": "mev-boost"}
+    return [c["role"] for c in get_settings().container_specs()
+            if c["name"] in pins and c["name"] == names.get(c["role"])]
+
+
+async def request_start(role: str, request: Request):
+    if role not in ("geth", "beacon", "validator", "mevboost") or role not in start_targets():
+        raise HTTPException(409, "Register this container with the host helper first.")
+    if role == "validator" and request.headers.get("x-validatorwatch-keys") != "exclusive":
+        raise HTTPException(403, "Confirm these keys are not signing elsewhere.")
+    return await _request(request, role)
+
+
 async def request_reboot(request: Request):
+    return await _request(request, None)
+
+
+async def _request(request, role):
+    action = "confirm-start-" + role if role else "confirm-reboot"
     # SSH local forwarding terminates at loopback. Reject direct LAN requests,
     # cross-origin forms and DNS rebinding even when the helper is installed.
     host = request.headers.get("host", "")
     if (not request.client or request.client.host != "127.0.0.1"
             or not re.fullmatch(r"127\.0\.0\.1:[0-9]{1,5}", host)
             or request.headers.get("origin") != "http://" + host
-            or request.headers.get("x-validatorwatch-action") != "confirm-reboot"
+            or request.headers.get("x-validatorwatch-action") != action
             or request.headers.get("content-length") != "32"):
         raise HTTPException(403, "Use a loopback connection or SSH tunnel and the confirmation code.")
     if not installed():
@@ -45,14 +71,28 @@ async def request_reboot(request: Request):
     code = await request.body()
     if not re.fullmatch(b"[0-9a-f]{32}", code):
         raise HTTPException(403, "Invalid confirmation code.")
+    if role:
+        name = "mev-boost" if role == "mevboost" else role
+        code = b"start:" + name.encode() + b":" + code
     try:
-        reply = await asyncio.wait_for(send_code(code), timeout=50)
+        reply = await asyncio.wait_for(send_code(code), timeout=130 if role else 50)
     except (OSError, asyncio.TimeoutError):
         raise HTTPException(503, "Check the host journal before retrying. Request status unknown.") from None
     if reply == b"denied":
         raise HTTPException(403, "Invalid confirmation code.")
     if reply == b"busy":
-        raise HTTPException(409, "Shutdown already in progress.")
+        raise HTTPException(409, "Another host action is in progress.")
+    if role:
+        if reply == b"started":
+            return {"status": "started"}
+        messages = {
+            b"changed": "Container is no longer exited. Refresh its status.",
+            b"dependencies": "Start geth first, then beacon. Wait for healthy dependencies.",
+            b"sync": "Check beacon sync, head freshness and local REST port 3500.",
+            b"duplicate": "Another validator-like container is running. Verify signing keys.",
+            b"unsafe": "Verify registered container IDs and check the host journal.",
+        }
+        raise HTTPException(409, messages.get(reply, "Check container status and logs before retrying."))
     if reply == b"unsafe":
         raise HTTPException(409, "Check Docker startup, running clients and always restart policies.")
     if reply != b"accepted":

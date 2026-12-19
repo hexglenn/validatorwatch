@@ -55,9 +55,9 @@
         <span aria-hidden="true">✦</span> <strong x-text="celebration"></strong> <span aria-hidden="true">✦</span>
       </div>
     </template>
-    <div class="strip alerts" x-show="alerts().length" x-cloak>
+    <div class="strip alerts" :data-level="level()" x-show="alerts().length" x-cloak>
       <template x-for="alert in alerts()" :key="alert">
-        <span class="chip" x-text="alert"></span>
+        <span class="chip" :class="{'notice-chip': alert === 'Ubuntu recommends a reboot'}" x-text="alert"></span>
       </template>
     </div>
     <div class="strip notes" x-show="notes().length" x-cloak>
@@ -77,11 +77,11 @@
           <p class="hint" x-text="fleet().count == null ? 'No recent schedule' : fleet().expected ? 'Scheduled / ' + fleet().basis : 'Latest Prysm schedule'"></p>
           <p class="hint" x-show="fleet().accounts?.total" x-text="accountLine()"></p>
         </article>
-        <article class="card" :data-level="host().maintenance?.reboot || host().maintenance?.updates ? 'warn' : 'unknown'">
+        <article class="card" :data-level="host().maintenance?.reboot ? 'notice' : host().maintenance?.updates ? 'warn' : 'unknown'">
           <p class="label">Ubuntu updates</p>
           <p class="figure" :class="host().maintenance?.updates ? 'level-warn' : ''" x-text="host().maintenance?.updates ?? '—'"></p>
           <p class="hint" x-text="host().maintenance?.age_hours == null ? 'Update cache unavailable' : 'Pending · cache updated ' + host().maintenance.age_hours + 'h ago'"></p>
-          <p class="hint level-warn" x-show="host().maintenance?.reboot">Reboot recommended</p>
+          <p class="hint level-notice" x-show="host().maintenance?.reboot">Reboot recommended</p>
           <div x-cloak x-show="data?.reboot_enabled">
             <p class="hint" x-show="!localControl()">Use an SSH tunnel to restart this host.</p>
             <div class="tools restart" x-show="localControl()">
@@ -278,6 +278,23 @@
       </div>
 
       <h2 class="section-title">Containers</h2>
+      <dialog x-ref="startDialog" class="restart-dialog" @close="$refs.startForm.reset()">
+        <form x-ref="startForm" @submit.prevent="startClient()">
+          <h2 x-text="'Start ' + (startRole === 'mevboost' ? 'MEV-Boost' : startRole) + '?'"></h2>
+          <p>Start the existing stopped container with its saved settings. Check the logs after startup.</p>
+          <label x-show="startRole === 'validator'" class="exclusive">
+            <input type="checkbox" x-ref="exclusive" :required="startRole === 'validator'">
+            I verified these keys are inactive on all other machines and the original slashing protection database is intact. Duplicate signing can cause slashing.
+          </label>
+          <label>Host confirmation code
+            <input type="password" x-ref="startCode" required autocomplete="off" pattern="[0-9a-f]{32}" maxlength="32">
+          </label>
+          <div class="tools restart">
+            <button type="button" autofocus @click="$refs.startDialog.close()">Cancel</button>
+            <button class="start-confirm" type="submit" :disabled="rebootBusy">Start container</button>
+          </div>
+        </form>
+      </dialog>
       <div class="cards">
         <template x-for="card in containerCards()" :key="card.id">
           <article class="card" :data-level="card.level || 'unknown'">
@@ -286,8 +303,12 @@
                 <p class="label" x-text="card.title"></p>
                 <p class="name" x-text="card.name || 'not set'"></p>
               </div>
-              <span class="pill" :data-level="card.level || 'unknown'" x-text="card.status_label || card.status"></span>
+              <button type="button" class="pill start-button" x-show="canStart(card)" :disabled="rebootBusy"
+                      :aria-label="'Start ' + card.title" @click="openStart(card)">Start</button>
+              <span x-show="!canStart(card)" class="pill" :data-level="card.level || 'unknown'" x-text="card.status_label || card.status"></span>
             </div>
+            <p class="hint" x-show="canStart(card)" x-text="card.status_label"></p>
+            <p class="hint" role="status" x-show="startFor === card.id" x-text="startMessage"></p>
             <dl class="metrics">
               <div>
                 <dt>CPU</dt>

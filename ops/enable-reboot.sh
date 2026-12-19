@@ -5,9 +5,9 @@ cd "$(dirname "$0")"
 if [[ $EUID -ne 0 ]]; then echo "Run with sudo." >&2; exit 1; fi
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 077
-# Check the actual host without stopping anything or modifying Docker settings.
-python3 -I -c 'import runpy; runpy.run_path("reboot_host.py")["preflight"]()'
 install -d -o root -g root -m 0700 /etc/validatorwatch
+# Register even exited clients. Reboot retains its separate strict preflight.
+python3 -I -c 'import runpy; runpy.run_path("reboot_host.py")["enroll"]()'
 install -o root -g root -m 0700 reboot_host.py /etc/validatorwatch/reboot_host.py
 if [[ ! -s /etc/validatorwatch/reboot.code ]]; then
   python3 -I -c 'import secrets; print(secrets.token_hex(16))' > /etc/validatorwatch/reboot.code
@@ -15,7 +15,7 @@ fi
 chmod 0600 /etc/validatorwatch/reboot.code
 cat > /etc/systemd/system/validatorwatch-reboot.socket <<'UNIT'
 [Unit]
-Description=ValidatorWatch local reboot requests
+Description=ValidatorWatch local host requests
 [Socket]
 ListenStream=/run/validatorwatch-reboot.sock
 SocketMode=0600
@@ -27,7 +27,7 @@ WantedBy=sockets.target
 UNIT
 cat > /etc/systemd/system/validatorwatch-reboot@.service <<'UNIT'
 [Unit]
-Description=ValidatorWatch ordered shutdown and reboot
+Description=ValidatorWatch guarded start and reboot
 [Service]
 ExecStart=/usr/bin/python3 -I /etc/validatorwatch/reboot_host.py
 StandardInput=socket

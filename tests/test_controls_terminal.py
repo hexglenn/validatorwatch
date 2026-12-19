@@ -1,0 +1,124 @@
+import json
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+import watch
+from app import reboot
+from app.main import app
+from app.health import build_summary, banner_level
+from ops import reboot_host as host
+
+
+def test_notice_priority():
+    result = build_summary({"maintenance": {"reboot": True}}, {}, {}, {})
+    assert result["title"] == "Notice"
+    assert banner_level(["ok", "notice"]) == "notice"
+    assert banner_level(["notice", "warn"]) == "warn"
+    assert banner_level(["notice", "crit"]) == "crit"
+
+
+def test_start_bridge(monkeypatch):
+    origin = "http://127.0.0.1:18090"
+    headers = {"Origin": origin, "X-ValidatorWatch-Action": "confirm-start-validator"}
+    monkeypatch.setattr(reboot, "installed", lambda: True)
+    monkeypatch.setattr(reboot, "start_targets", lambda: ["validator", "mevboost"])
+    code = "b"*32
+    sent = []
+
+    async def send(payload):
+        sent.append(payload)
+        return b"started"
+
+    monkeypatch.setattr(reboot, "send_code", send)
+
+    def post(role="validator", ip="127.0.0.1", body=code):
+        client = TestClient(app, base_url=origin, client=(ip, 4000))
+        return client.post("/api/start/" + role, content=body, headers=headers).status_code
+
+    assert post() == 403
+    headers["X-ValidatorWatch-Keys"] = "exclusive"
+    assert post(ip="192.0.2.2") == 403
+    assert post(body="bad") == 403
+    assert post("other") == 409
+    assert post("geth") == 409
+    assert post("mevboost") == 403
+    assert not sent
+    assert post() == 200
+    headers["X-ValidatorWatch-Action"] = "confirm-start-mevboost"
+    assert post("mevboost") == 200
+    assert sent == [b"start:validator:" + code.encode(), b"start:mev-boost:" + code.encode()]
+
+
+@pytest.mark.parametrize("name", sorted(host.TARGETS))
+def test_start_guard(monkeypatch, tmp_path, name):
+    path = tmp_path / "pins"
+    monkeypatch.setattr(host, "PINS", path)
+    pins = {n: "id-" + n for n in host.TARGETS}
+    path.write_text(json.dumps(pins))
+    status = {n:"running" for n in pins}
+    calls = []
+    inventory = ["validatorwatch validatorwatch:local"]
+
+    def inspect(target):
+        n = target.removeprefix("id-")
+        return dict(Id=pins[n], Name="/"+n, State=dict(Status=status[n]), HostConfig=dict(AutoRemove=False))
+
+    def run(*args, **kwargs):
+        if args[1] == "ps":
+            return inventory[0]
+        calls.append(args)
+        status[name] = "running"
+
+    monkeypatch.setattr(host, "inspect", inspect)
+    monkeypatch.setattr(host, "run", run)
+    assert host.start("arbitrary") == "unsafe"
+    assert host.start(name) == "changed"
+    status[name] = "exited"
+    if name in ("beacon", "validator"):
+        status["geth"] = "exited"
+        assert host.start(name) == "dependencies"
+        status["geth"] = "running"
+    if name == "validator":
+        inventory.append(inventory[0])
+        inventory[0] = "backup prysm/validator"
+        assert host.start(name) == "duplicate"
+        inventory[0] = inventory.pop()
+        monkeypatch.setattr(host, "synced", lambda: False)
+        assert host.start(name) == "sync"
+        monkeypatch.setattr(host, "synced", lambda: True)
+    path.write_text(json.dumps(dict(pins, **{name:"replacement"})))
+    with pytest.raises(ValueError):
+        host.start(name)
+    assert not calls
+    path.write_text(json.dumps(pins))
+    assert host.start(name) == "started"
+    assert calls == [(host.DOCKER, "start", pins[name])]
+
+
+def test_fresh_nonoptimistic_head(monkeypatch):
+    info = dict(head_slot=2, is_syncing=False, is_optimistic=False, sync_distance="0")
+    genesis = dict(genesis_time=int(time.time())-20)
+    monkeypatch.setattr(host, "beacon_data", lambda path: info if path == "node/syncing" else genesis)
+    assert host.synced()
+    for field in ("is_syncing", "is_optimistic", "el_offline"):
+        info[field] = True
+        assert not host.synced()
+        info[field] = False
+    genesis["genesis_time"] -= 120
+    assert not host.synced()
+
+
+@pytest.mark.parametrize("width,height", [(22, 5), (80, 24), (150, 40)])
+def test_ascii_pages(width, height):
+    data = dict(summary={"title":"Healthy"}, host={"hostname":"somehost"},
+                containers={"containers":[dict(role="validator", title="Validator", status="running",
+                                               logs=[dict(text="secret\x1b[2J" + "x"*200)])]})
+    for private in (True, False):
+        output = watch.pages(data, private, width, height)
+        assert ("secret" in str(output)) == (not private)
+        assert ("somehost" in str(output)) == (not private)
+        for _, lines in output:
+            assert len(lines) <= height-3
+            assert all(len(line) < width and line.isascii() and line.isprintable() for line, _ in lines)

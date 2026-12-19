@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 OK = "ok"
+NOTICE = "notice"
 WARN = "warn"
 CRIT = "crit"
 UNKNOWN = "unknown"
@@ -19,6 +20,7 @@ WAN_CHANGE_ALERT_SECONDS = 600
 
 _TITLES = {
     OK: "Healthy",
+    NOTICE: "Notice",
     WARN: "Warning",
     CRIT: "Down",
     UNKNOWN: "Unknown",
@@ -165,11 +167,13 @@ def wan_change_is_recent(changed_at: str | None, now: datetime | None = None) ->
 
 
 def banner_level(levels: list[str]) -> str:
-    concrete = [level for level in levels if level in {OK, WARN, CRIT}]
+    concrete = [level for level in levels if level in {OK, NOTICE, WARN, CRIT}]
     if CRIT in concrete:
         return CRIT
     if WARN in concrete:
         return WARN
+    if NOTICE in concrete:
+        return NOTICE
     if concrete:
         return OK
     return UNKNOWN
@@ -206,9 +210,6 @@ def build_summary(host: dict, containers: dict, network: dict, chain: dict) -> d
         levels.append(WARN)
     if containers.get("history_error"):
         notes.append("Activity history unavailable. Check the data volume.")
-    if host.get("maintenance", {}).get("reboot"):
-        alerts.append("Ubuntu recommends a reboot")
-        levels.append(WARN)
     for warning in containers.get("fleet", {}).get("alerts", []):
         alerts.append(warning)
         levels.append(WARN)
@@ -272,6 +273,10 @@ def build_summary(host: dict, containers: dict, network: dict, chain: dict) -> d
         alerts.append(f"No inbound peers – check port forwarding on {shown}")
         levels.append(WARN)
 
+    # Keep actionable faults ahead of the lower-priority maintenance notice.
+    if host.get("maintenance", {}).get("reboot"):
+        alerts.append("Ubuntu recommends a reboot")
+        levels.append(NOTICE)
     level = banner_level(levels)
     if alerts:
         headline = alerts[0] if len(alerts) == 1 else f"{alerts[0]} (+{len(alerts) - 1})"

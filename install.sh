@@ -117,6 +117,21 @@ lan_ip="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
 
 echo
 echo "ValidatorWatch is running."
+# Use ~/.local/bin because ~/validatorwatch is already the checkout directory.
+# Keep unrelated commands intact and support shells that have not reloaded PATH.
+terminal="$HOME/.local/bin/validatorwatch"
+if command -v python3 >/dev/null && mkdir -p "$HOME/.local/bin" && chmod u+x "$PWD/watch.py"; then
+  if [[ ! -e "$terminal" && ! -L "$terminal" ]]; then
+    ln -s "$PWD/watch.py" "$terminal" || echo "Could not link $terminal"
+  fi
+  if [[ "$terminal" -ef "$PWD/watch.py" ]]; then
+    echo "Terminal: ~/.local/bin/validatorwatch (or validatorwatch with ~/.local/bin on PATH)"
+  else
+    echo "Terminal: python3 $TARGET/watch.py (existing command kept)"
+  fi
+else
+  echo "Terminal dashboard needs Python 3. Run python3 $TARGET/watch.py when ready."
+fi
 if [[ "${bind}" == "0.0.0.0" || "${bind}" == "::" ]]; then
   echo "On this machine:  http://127.0.0.1:${port}"
   if [[ -n "${lan_ip}" ]]; then

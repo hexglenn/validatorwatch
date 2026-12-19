@@ -76,6 +76,50 @@ function dashboard() {
       clearTimeout(this.celebrationTimer);
       this.celebrationTimer = setTimeout(() => { this.celebration = ""; }, 8500);
     },
+    startRole: "",
+    startMessage: "",
+    startFor: "",
+    canStart(card) {
+      return this.localControl() && card.status === "exited" &&
+        this.data?.start_targets?.includes(card.role) && card.id === card.role;
+    },
+    openStart(card) {
+      if (!this.canStart(card) || this.rebootBusy) return;
+      this.startRole = card.role;
+      this.$refs.startDialog.showModal();
+    },
+    async startClient() {
+      const role = this.startRole;
+      const card = this.containerCards().find(c => c.id === role);
+      if (this.rebootBusy || !card || !this.canStart(card)) {
+        this.$refs.startDialog.close();
+        return;
+      }
+      const headers = {"X-ValidatorWatch-Action": "confirm-start-" + role};
+      if (role === "validator") {
+        if (!this.$refs.exclusive.checked) return;
+        headers["X-ValidatorWatch-Keys"] = "exclusive";
+      }
+      const code = this.$refs.startCode.value;
+      this.$refs.startCode.value = "";
+      this.$refs.startDialog.close();
+      this.rebootBusy = true;
+      this.startFor = role;
+      this.startMessage = "Checking host and container…";
+      try {
+        const response = await fetch("/api/start/" + role, {
+          method: "POST", redirect: "error", cache: "no-store", headers, body: code
+        });
+        const result = await response.json();
+        this.startMessage = response.ok ? "Start confirmed. Verify logs and sync." :
+          result.detail || "Check the host journal.";
+      } catch {
+        this.startMessage = "Result unknown. Check the host before retrying.";
+      } finally {
+        this.rebootBusy = false;
+        this.refresh();
+      }
+    },
     rebootBusy: false,
     rebootMessage: "",
 
@@ -190,6 +234,10 @@ function dashboard() {
         if (!res.ok) throw new Error("HTTP " + res.status);
         const snapshot = await res.json();
         if (id !== this.requestId) return;
+        if (this.startMessage.startsWith("Start confirmed") &&
+            !snapshot.containers?.containers?.some(c => c.id === this.startFor && c.status === "running")) {
+          this.startMessage = "Container no longer running. Check its logs.";
+        }
         this.data = snapshot;
         this.celebrate();
         this.error = "";
@@ -227,6 +275,7 @@ function dashboard() {
 
     levelClass(level) {
       if (level === "ok") return "level-ok";
+      if (level === "notice") return "level-notice";
       if (level === "warn") return "level-warn";
       if (level === "crit") return "level-crit";
       return "level-unknown";

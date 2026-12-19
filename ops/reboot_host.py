@@ -1,4 +1,4 @@
-"""Fixed host action for systemd socket activation. No shell or caller-supplied arguments."""
+"""Allowlisted host actions for systemd socket activation. No shell or caller-supplied arguments."""
 import json
 import secrets
 import signal
@@ -56,10 +56,103 @@ def shutdown(ids):
         raise
 
 
+PINS = Path("/etc/validatorwatch/containers.json")
+TARGETS = {"geth", "beacon", "validator", "mev-boost"}
+
+
+def enroll():
+    """Called only by the sudo installer. Pin existing IDs, never create clients."""
+    pins = {}
+    inventory = run(DOCKER, "ps", "-a", "--format", "{{.Names}}").splitlines()
+    for name in sorted(TARGETS.intersection(inventory)):
+        item = inspect(name)
+        if item["Name"] == "/" + name and not item["HostConfig"]["AutoRemove"]:
+            pins[name] = item["Id"]
+    if not pins:
+        raise ValueError("No supported persistent containers found")
+    temp = PINS.with_suffix(".tmp")
+    temp.write_text(json.dumps(pins))
+    temp.replace(PINS)
+    print("Registered for Start:", ", ".join(pins))
+    try:
+        preflight()
+    except Exception:
+        print("Reboot unavailable until Docker is enabled and all three clients run with restart=always.")
+
+
+def beacon_data(path):
+    # No proxies, redirects, arbitrary hosts or caller-supplied ports.
+    import http.client
+    conn = http.client.HTTPConnection("127.0.0.1", 3500, timeout=3)
+    try:
+        conn.request("GET", "/eth/v1/" + path)
+        response = conn.getresponse()
+        if response.status != 200:
+            raise ValueError("Beacon API unavailable")
+        return json.loads(response.read(65536))["data"]
+    finally:
+        conn.close()
+
+
+def synced():
+    import time
+    try:
+        info = beacon_data("node/syncing")
+        genesis = int(beacon_data("beacon/genesis")["genesis_time"])
+        age = time.time() - genesis - 10 * int(info["head_slot"])
+        return (info["is_syncing"] is False and info["is_optimistic"] is False
+                and info.get("el_offline", False) is False
+                and int(info["sync_distance"]) == 0 and -10 <= age <= 40)
+    except Exception:
+        return False
+
+
+def start(name):
+    if name not in TARGETS:
+        return "unsafe"
+    pins = json.loads(PINS.read_text())
+
+    def checked(target):
+        item = inspect(target)
+        if (item["Name"] != "/" + target or item["Id"] != pins[target]
+                or item["HostConfig"]["AutoRemove"]):
+            raise ValueError("Container registration changed")
+        return item
+
+    target = checked(name)
+    if target["State"]["Status"] != "exited":
+        return "changed"
+    if name in ("beacon", "validator"):
+        dependencies = ["geth"] if name == "beacon" else ["geth", "beacon"]
+        for dep in dependencies:
+            state = checked(dep)["State"]
+            if state["Status"] != "running" or state.get("Health", {}).get("Status", "healthy") != "healthy":
+                return "dependencies"
+    if name == "validator":
+        # Local hints only. Another signing host cannot be ruled out by Docker.
+        inventory = run(DOCKER, "ps", "--format", "{{.Names}} {{.Image}}")
+        for row in inventory.splitlines():
+            if row.split()[0] != "validatorwatch" and "validator" in row.lower():
+                return "duplicate"
+        if not synced():
+            return "sync"
+    ident = target["Id"]
+    if inspect(ident)["State"]["Status"] != "exited":
+        return "changed"
+    run(DOCKER, "start", ident, timeout=60)
+    return "started" if inspect(ident)["State"]["Status"] == "running" else "failed"
+
+
 def main():
     import fcntl
     signal.alarm(5)
     code = sys.stdin.buffer.readline(64).rstrip(b"\n")
+    # Legacy reboot requests contain only the code. A prefixed start request
+    # cannot be mistaken for reboot by an old helper.
+    target = None
+    if code.startswith(b"start:"):
+        _, name, code = code.split(b":", 2)
+        target = name.decode("ascii")
     expected = Path("/etc/validatorwatch/reboot.code").read_bytes().strip()
     if len(expected) != 32 or not secrets.compare_digest(code, expected):
         print("denied", flush=True)
@@ -72,6 +165,9 @@ def main():
             print("busy", flush=True)
             return
         try:
+            if target is not None:
+                print(start(target), flush=True)
+                return
             ids = preflight()
         except Exception as exc:
             print("Preflight failed:", exc, file=sys.stderr)
