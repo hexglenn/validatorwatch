@@ -137,7 +137,7 @@ function dashboard() {
 
     localControl() {
       return (location.hostname === "127.0.0.1" && location.protocol === "http:") ||
-        (location.protocol === "https:" && location.port === "8090");
+        (location.protocol === "https:" && location.port === "8091");
     },
     async restartHost() {
       if (this.rebootBusy || !this.localControl() || !this.data?.reboot_enabled) return;

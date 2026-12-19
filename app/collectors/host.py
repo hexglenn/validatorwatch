@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
+import shlex
 import socket
 import threading
 import time
@@ -63,7 +64,11 @@ def _empty(error: str | None) -> dict:
 
 def _collect(settings: Settings) -> dict:
     body = _empty(None)
-    body["maintenance"] = maintenance(Path(host_root() or "/"))
+    root = host_root()
+    # Without the host mount, Docker's own distribution is not the validator OS.
+    if root or not Path("/.dockerenv").exists():
+        body["os"] = distribution(Path(root or "/"))
+        body["maintenance"] = maintenance(Path(root or "/"))
     body["hostname"] = _hostname()
     body["lan"] = _lan()
     try:
@@ -299,8 +304,37 @@ def _chain_dir(settings: Settings, root: str) -> str | None:
     return found[0]
 
 
+def distribution(root: Path) -> dict:
+    """Read display names as data. Never source the host's os-release file."""
+    for rel in ("etc/os-release", "usr/lib/os-release"):
+        try:
+            path = (root / rel).resolve(strict=True)
+            # Absolute symlinks can point into the dashboard container instead.
+            if not path.is_relative_to(root.resolve()) or not path.is_file():
+                continue
+            with path.open(encoding="utf-8", errors="replace") as file:
+                lines = file.read(16384).splitlines()
+        except (OSError, RuntimeError):
+            continue
+        names = {}
+        for line in lines:
+            key, _, raw = line.partition("=")
+            if key not in ("NAME", "PRETTY_NAME"):
+                continue
+            try:
+                value = " ".join(shlex.split(raw, comments=True))
+            except ValueError:
+                continue
+            if value and value.isprintable():
+                names[key] = value[:96]
+        if names:
+            return {"name": names.get("NAME") or names["PRETTY_NAME"],
+                    "pretty": names.get("PRETTY_NAME") or names["NAME"]}
+    return {}
+
+
 def maintenance(root: Path) -> dict:
-    """Read Ubuntu's cached update-notifier output, never execute host programs."""
+    """Read available update-notifier output and reboot markers, never execute host programs."""
     data = {"updates": None, "reboot": None, "age_hours": None}
     try:
         run = root / "run"

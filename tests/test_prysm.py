@@ -100,3 +100,20 @@ def test_live_shape_after_payout():
     assert data["rewards"] == 53 and data["balance_change"] == -447
     assert data["daily"] > 0 and data["apr"] > 0
     assert data["votes"]["Inclusion"] == 90 and data["last_inclusion"] == 100
+
+
+def test_detect_host_distribution_and_notice(tmp_path):
+    from app.collectors.host import distribution
+    assert distribution(tmp_path) == {}
+    host = {"maintenance": {"reboot": True}}
+    assert build_summary(host, {}, {}, {})["reboot_notice"] == "Host recommends a reboot"
+    fallback = tmp_path / "usr/lib/os-release"
+    fallback.parent.mkdir(parents=True)
+    fallback.write_text('NAME="Debian GNU/Linux"\nPRETTY_NAME="Debian GNU/Linux 12 (bookworm)"\n')
+    host["os"] = distribution(tmp_path)
+    assert host["os"]["pretty"] == "Debian GNU/Linux 12 (bookworm)"
+    assert build_summary(host, {}, {}, {})["reboot_notice"] == "Debian GNU/Linux recommends a reboot"
+    primary = tmp_path / "etc/os-release"
+    primary.parent.mkdir()
+    primary.write_text('NAME=Ubuntu\nPRETTY_NAME="Ubuntu 24.04 LTS"\n')
+    assert distribution(tmp_path)["name"] == "Ubuntu"

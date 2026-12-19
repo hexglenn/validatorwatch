@@ -30,11 +30,11 @@ git clone https://github.com/hexglenn/validatorwatch /opt/validatorwatch && bash
 
 ## Open the dashboard
 
-**Upgrading from the earlier port layout?** Update bookmarks to HTTPS on 8090 and HTTP on 8091. Run the [installer](#optional-host-reboot) to migrate the old HTTP default and choose the HTTPS access scope. Existing HTTPS configurations default to the host subnet. Changing the scope alone preserves the certificate.
+**Upgrading from the earlier port layout?** Use HTTP on 8090 for monitoring and HTTPS on 8091 for LAN controls. Run the [installer](#optional-host-reboot) to migrate the old HTTP default and choose the HTTPS access scope. Existing HTTPS configurations default to the host subnet. Changing the scope alone preserves the certificate.
 
-On the validator machine, open `http://127.0.0.1:8091`.
+On the validator machine, open `http://127.0.0.1:8090`.
 
-From another computer on your network, open `http://<that-machine-ip>:8091`. The install script prints the address when it finishes. For direct LAN control, opt into [HTTPS on port 8090](#direct-lan-access).
+From another computer on your network, open `http://<that-machine-ip>:8090`. The install script prints the address when it finishes. For direct LAN control, opt into [HTTPS on port 8091](#direct-lan-access).
 
 There is no login. Do not forward this port to the internet. If another machine on your LAN cannot connect, allow the port from your own subnet only. The [technical notes](docs/TECHNICAL.md) have a ufw example.
 
@@ -56,7 +56,7 @@ Press **Space** to cycle to the validator details.
 
 Run `validatorwatch` from your home directory or any SSH shell. The installer links the command into `~/.local/bin` and preserves existing commands. If your current shell has not picked up that directory, run `~/.local/bin/validatorwatch` or `python3 ~/validatorwatch/watch.py`. Ubuntu Python 3 provides the terminal libraries. No desktop or pip installation is needed.
 
-The terminal uses the running dashboard’s loopback API and the port from the checkout’s `.env`. Use `--port 8091` to override it. Each refresh takes a new reading about every ten seconds. The display wraps and paginates on resize. Overview comes first, followed by validator duties and earnings. Private mode is on by default.
+The terminal uses the running dashboard’s loopback API and the port from the checkout’s `.env`. Use `--port 8090` to override it. Each refresh takes a new reading about every ten seconds. The display wraps and paginates on resize. Overview comes first, followed by validator duties and earnings. Private mode is on by default.
 
 | Key | Action |
 | --- | --- |
@@ -78,13 +78,13 @@ CONTAINER_BEACON=beacon
 CONTAINER_VALIDATOR=validator
 CONTAINER_MEVBOOST=mev-boost
 BIND_ADDRESS=0.0.0.0
-PORT=8091
+PORT=8090
 GETH_P2P_PORT=30303
 BEACON_P2P_PORT=12000,13000
 BEACON_API=http://127.0.0.1:3500
 ```
 
-Change the `CONTAINER_*` lines if `docker ps` shows different names. `PORT` is the dashboard. If something else is already on 8091, pick another port, such as `8092`. Port 8090 is reserved for optional LAN HTTPS. `GETH_P2P_PORT` and `BEACON_P2P_PORT` are the peer ports you forward; the page names them on the chain cards. Use `12000,13000` when the beacon listens on both.
+Change the `CONTAINER_*` lines if `docker ps` shows different names. `PORT` is the dashboard. If something else is already on 8090, pick another port, such as `8092`. Port 8091 is reserved for optional LAN HTTPS. `GETH_P2P_PORT` and `BEACON_P2P_PORT` are the peer ports you forward; the page names them on the chain cards. Use `12000,13000` when the beacon listens on both.
 
 After you edit `.env`, run the update command below. Every other setting, including beacon and geth URLs, is listed in `.env.example` and in the [technical notes](docs/TECHNICAL.md).
 
@@ -94,7 +94,7 @@ Use **Light** or **Dark** to switch themes. **Hide info** requests a redacted sn
 
 The scheduled count comes from Prysm’s latest epoch schedule. With one validator client the dashboard checks local Prysm metrics on port 8081. When the active and exiting counts match the schedule, it shows scheduled / reported keys and separates pending, deposited and unknown keys. A missing or inconsistent reading leaves only the scheduled count. Set `EXPECTED_VALIDATORS` in `.env` to override the denominator, including for multiple clients. Assigned duties alone cannot confirm that each validator signed.
 
-The banner shows **Healthy**, **Notice**, **Warning**, **Down** or **Unknown**. Ubuntu’s reboot request produces a lime-green **Notice**. Cumulative inclusion, source, target or head rates at or below 90% produce warnings. A critical condition takes priority. The Ubuntu package count is cached and its age appears beside it.
+The banner shows **Healthy**, **Notice**, **Warning**, **Down** or **Unknown**. A host reboot request produces a lime-green **Notice**. Cumulative inclusion, source, target or head rates at or below 90% produce warnings. A critical condition takes priority. The System card shows the Linux distribution detected from the host’s os-release file. The updates card uses the distribution name when available and falls back to **System updates**. Pending counts require a compatible update-notifier cache. A dash means no count was available.
 
 **Net balance since launch** can fall when rewards are withdrawn. Daily voting rewards, APR and APY use only attestation rewards minus penalties from complete recent epochs. These estimates exclude proposals, sync committees, execution fees and MEV. A dash means unavailable. See [calculation details](docs/TECHNICAL.md#pulsechain-readings).
 
@@ -130,7 +130,7 @@ On the HTTPS or loopback dashboard, **Start** replaces the status badge on a reg
 
 ## Optional host reboot
 
-This feature is for Ubuntu with systemd, Docker Engine and the standard `validator`, `beacon` and `geth` names. The dashboard shows each container’s restart policy. Check that Docker starts on boot and all three policies are `always`. Confirm the host can boot unattended, any chain storage mounts automatically and SSH will be available after boot. You may miss duties during maintenance.
+The helper targets Ubuntu and requires systemd, Docker Engine and the standard `validator`, `beacon` and `geth` names. The dashboard shows each container’s restart policy. Check that Docker starts on boot and all three policies are `always`. Confirm the host can boot unattended, any chain storage mounts automatically and SSH will be available after boot. You may miss duties during maintenance.
 
 Run the installer interactively. Every install or reinstall asks whether to install or update host controls. **No** is the default. Skipping does not run sudo, remove an existing helper or change restart policies. Noninteractive installs skip this prompt.
 
@@ -145,7 +145,7 @@ cd ~/validatorwatch && git pull --ff-only && bash install.sh
 
 ### Direct LAN access
 
-Open `https://<validator-IP>:8090` from an allowed subnet. For example, a host at 192.168.1.20 would use `https://192.168.1.20:8090`. All-private mode accepts sources in `10.0.0.0/8`, `172.16.0.0/12` and `192.168.0.0/16`. This includes reachable guest networks, so restrict those at your firewall if needed. The setting controls HTTPS only. The HTTP monitoring port has its own `BIND_ADDRESS` and firewall rules.
+Open `https://<validator-IP>:8091` from an allowed subnet. For example, a host at 192.168.1.20 would use `https://192.168.1.20:8091`. All-private mode accepts sources in `10.0.0.0/8`, `172.16.0.0/12` and `192.168.0.0/16`. This includes reachable guest networks, so restrict those at your firewall if needed. The setting controls HTTPS only. The HTTP monitoring port has its own `BIND_ADDRESS` and firewall rules.
 
 The installer generates a self-signed certificate. Before trusting it, compare its SHA-256 fingerprint in the browser with the value printed by the installer or run this on the trusted host.
 
@@ -153,17 +153,17 @@ The installer generates a self-signed certificate. Before trusting it, compare i
 sudo openssl x509 -in /etc/validatorwatch/lan.crt -noout -fingerprint -sha256 -enddate
 ```
 
-Do not enter the code if the fingerprint differs. Use the SSH option if your browser cannot verify the certificate. Rerun setup after an IP change or near certificate expiry. Keep both ports off the public internet. Direct HTTP on port 8091 remains for monitoring. The dashboard data is visible to anyone who can reach it. Only actions require the code.
+Do not enter the code if the fingerprint differs. Use the SSH option if your browser cannot verify the certificate. Rerun setup after an IP change or near certificate expiry. Keep both ports off the public internet. Direct HTTP on port 8090 remains for monitoring. The dashboard data is visible to anyone who can reach it. Only actions require the code.
 
 ### Local or SSH access
 
-Open `http://127.0.0.1:8091` on the host or run this on a remote computer and keep the terminal open.
+Open `http://127.0.0.1:8090` on the host or run this on a remote computer and keep the terminal open.
 
 ```bash
-ssh -N -L 127.0.0.1:18090:127.0.0.1:8091 user@validator-host
+ssh -N -L 127.0.0.1:18090:127.0.0.1:8090 user@validator-host
 ```
 
-Visit [the forwarded dashboard](http://127.0.0.1:18090). Under **Ubuntu updates**, choose **Restart host**, enter the code and confirm.
+Visit [the forwarded dashboard](http://127.0.0.1:18090). On the updates card, choose **Restart host**, enter the code and confirm.
 
 The helper checks all three clients again, stops validator, beacon and geth in order, and requests a reboot. It keeps containers and images intact. Reconnect after boot and verify container status, peers, sync and new attestations. Docker restarts clients independently and does not guarantee readiness or startup order. See the [recovery notes](docs/TECHNICAL.md#reboot-helper).
 

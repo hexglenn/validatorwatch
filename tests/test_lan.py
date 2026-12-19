@@ -12,7 +12,7 @@ def test_lan_requires_exact_https_origin_subnet_and_code(tmp_path, monkeypatch):
     config.write_text("192.168.3.4/24")
     monkeypatch.setattr(reboot, "installed", lambda: True)
     monkeypatch.setattr(reboot, "start_targets", lambda: ["beacon"])
-    origin = "https://192.168.3.4:8090"
+    origin = "https://192.168.3.4:8091"
     code = "f"*32
     sent = []
 
@@ -33,7 +33,7 @@ def test_lan_requires_exact_https_origin_subnet_and_code(tmp_path, monkeypatch):
 
     assert post("192.168.4.3") == 403
     assert post("203.0.113.2") == 403
-    assert post(base="http://192.168.3.4:8091", source="http://192.168.3.4:8091") == 403
+    assert post(base="http://192.168.3.4:8090", source="http://192.168.3.4:8090") == 403
     assert post(source="https://other.invalid") == 403
     assert post(base="https://other.invalid", source="https://other.invalid") == 403
     assert not sent
@@ -70,8 +70,8 @@ def test_port_migration(monkeypatch, tmp_path):
     from app.config import get_settings
     from app.healthcheck import http_port
     monkeypatch.setattr(watch, "__file__", str(tmp_path / "watch.py"))
-    assert lan.PORT == 8090
-    for raw, expected in (("8090", 8091), ("8091", 8091), ("9123", 9123)):
+    assert lan.PORT == 8091
+    for raw, expected in (("8091", 8090), ("8090", 8090), ("9123", 9123)):
         monkeypatch.setenv("PORT", raw)
         (tmp_path / ".env").write_text("PORT=" + raw)
         assert get_settings().port == http_port() == watch.default_port() == expected

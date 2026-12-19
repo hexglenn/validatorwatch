@@ -39,8 +39,8 @@ def env_int(name: str, default: int, low: int, high: int) -> int:
 def http_port() -> int:
     # Old checkouts can be rebuilt with Compose without rerunning install.sh.
     # Never bind cleartext HTTP on the reserved HTTPS port.
-    port = env_int("PORT", 8091, 1, 65535)
-    return 8091 if port == 8090 else port
+    port = env_int("PORT", 8090, 1, 65535)
+    return 8090 if port == 8091 else port
 
 
 def env_float(name: str, default: float, low: float, high: float) -> float:

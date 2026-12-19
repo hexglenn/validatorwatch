@@ -49,7 +49,7 @@ def provision(value, scope="subnet"):
         tmp.write(f"{address}\n{scope}\n")
     Path(tmp.name).replace(config)
     allowed = "all private IPv4 subnets" if scope == "private" else str(address.network)
-    print(f"LAN dashboard https://{address.ip}:8090 (allowed networks: {allowed})", flush=True)
+    print(f"LAN dashboard https://{address.ip}:8091 (allowed networks: {allowed})", flush=True)
     print("Verify this certificate fingerprint on your computer before entering the code.", flush=True)
     subprocess.run(["openssl", "x509", "-in", cert, "-noout", "-fingerprint", "-sha256", "-enddate"], check=True)
 

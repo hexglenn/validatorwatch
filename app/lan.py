@@ -8,7 +8,7 @@ from pathlib import Path
 import uvicorn
 
 ROOT = Path("/host/etc/validatorwatch")
-PORT = 8090
+PORT = 8091
 PRIVATE = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 
 
@@ -58,7 +58,7 @@ async def serve(server):
     try:
         await server.serve()
     except (Exception, SystemExit):
-        logging.exception("LAN HTTPS unavailable. Check LAN address, certificate and port 8090.")
+        logging.exception("LAN HTTPS unavailable. Check LAN address, certificate and port 8091.")
 
 
 @asynccontextmanager

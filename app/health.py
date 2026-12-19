@@ -274,8 +274,11 @@ def build_summary(host: dict, containers: dict, network: dict, chain: dict) -> d
         levels.append(WARN)
 
     # Keep actionable faults ahead of the lower-priority maintenance notice.
+    reboot_notice = None
     if host.get("maintenance", {}).get("reboot"):
-        alerts.append("Ubuntu recommends a reboot")
+        name = host.get("os", {}).get("name") or "Host"
+        reboot_notice = f"{name} recommends a reboot"
+        alerts.append(reboot_notice)
         levels.append(NOTICE)
     level = banner_level(levels)
     if alerts:
@@ -294,5 +297,6 @@ def build_summary(host: dict, containers: dict, network: dict, chain: dict) -> d
         "title": _TITLES[level],
         "headline": headline,
         "alerts": alerts,
+        "reboot_notice": reboot_notice,
         "notes": notes,
     }

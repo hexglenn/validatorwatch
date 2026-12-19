@@ -19,10 +19,10 @@ def default_port():
             match = re.fullmatch(r"""PORT=["']?(\d{1,5})["']?\s*""", line)
             if match:
                 port = int(match[1])
-                return 8091 if port == 8090 else port
+                return 8090 if port == 8091 else port
     except OSError:
         pass
-    return 8091
+    return 8090
 
 
 def fetch(port, private):
@@ -62,9 +62,9 @@ def sections(data, private):
     total = fmt(fleet.get("count"))
     if fleet.get("expected"):
         total += "/" + str(fleet["expected"])
-    lines = [("! " + msg, "notice" if msg == "Ubuntu recommends a reboot" else "warn")
+    lines = [("! " + msg, "notice" if msg == summary.get("reboot_notice") else "warn")
              for msg in summary.get("alerts", [])]
-    lines += [("Scheduled " + total + "   Ubuntu updates " + fmt(maintenance.get("updates")), "bold"),
+    lines += [("Scheduled " + total + "   " + (host.get("os", {}).get("name") or "System") + " updates " + fmt(maintenance.get("updates")), "bold"),
               ("CPU " + fmt(host.get("cpu", {}).get("percent"), "%") +
                "   RAM " + fmt(host.get("memory", {}).get("percent"), "%") +
                "   Up " + str(host.get("uptime_label") or "-"), "")]

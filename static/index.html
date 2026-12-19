@@ -57,7 +57,7 @@
     </template>
     <div class="strip alerts" :data-level="level()" x-show="alerts().length" x-cloak>
       <template x-for="alert in alerts()" :key="alert">
-        <span class="chip" :class="{'notice-chip': alert === 'Ubuntu recommends a reboot'}" x-text="alert"></span>
+        <span class="chip" :class="{'notice-chip': alert === summary().reboot_notice}" x-text="alert"></span>
       </template>
     </div>
     <div class="strip notes" x-show="notes().length" x-cloak>
@@ -85,12 +85,12 @@
           <p class="hint" x-show="fleet().accounts?.total" x-text="accountLine()"></p>
         </article>
         <article class="card" :data-level="host().maintenance?.reboot ? 'notice' : host().maintenance?.updates ? 'warn' : 'unknown'">
-          <p class="label">Ubuntu updates</p>
+          <p class="label" x-text="(host().os?.name || 'System') + ' updates'"></p>
           <p class="figure" :class="host().maintenance?.updates ? 'level-warn' : ''" x-text="host().maintenance?.updates ?? '—'"></p>
           <p class="hint" x-text="host().maintenance?.age_hours == null ? 'Update cache unavailable' : 'Pending · cache updated ' + host().maintenance.age_hours + 'h ago'"></p>
           <p class="hint level-notice" x-show="host().maintenance?.reboot">Reboot recommended</p>
           <div x-cloak x-show="data?.reboot_enabled">
-            <p class="hint" x-show="!localControl()">Use the configured HTTPS address on port 8090 or an SSH tunnel for host controls.</p>
+            <p class="hint" x-show="!localControl()">Use the configured HTTPS address on port 8091 or an SSH tunnel for host controls.</p>
             <div class="tools restart" x-show="localControl()">
               <button type="button" :disabled="rebootBusy" @click="$refs.rebootDialog.showModal()">Restart host…</button>
             </div>
@@ -98,8 +98,8 @@
           </div>
           <dialog x-ref="rebootDialog" class="restart-dialog" @close="$refs.rebootCode.value = ''">
             <form @submit.prevent="restartHost()">
-              <h2>Restart Ubuntu?</h2>
-              <p>Voting will pause. Stop validator, beacon and geth in order, then reboot the host. This may take more than 11 minutes. This connection will close.</p>
+              <h2>Restart host?</h2>
+              <p>Voting will pause. Stop validator, beacon and geth in order, then reboot the host. This connection will close.</p>
               <label>Host confirmation code
                 <input type="password" x-ref="rebootCode" required autocomplete="off" pattern="[0-9a-f]{32}" maxlength="32">
               </label>

@@ -70,11 +70,11 @@ if [[ -f "${env_file}" ]]; then
   # Preserve custom endpoints, comments and unrelated settings. Never source .env.
   tmp=$(mktemp "${env_file}.XXXXXX")
   awk '
-    /^PORT=/ { port=1; if ($0 ~ /^PORT=(8080|8090)[[:space:]]*$/) $0="PORT=8091" }
+    /^PORT=/ { port=1; if ($0 ~ /^PORT=(8080|8091)[[:space:]]*$/) $0="PORT=8090" }
     /^BEACON_API=/ { api=1; if ($0 == "BEACON_API=http://127.0.0.1:5052") $0="BEACON_API=http://127.0.0.1:3500" }
     { print }
     END {
-      if (!port) print "PORT=8091"
+      if (!port) print "PORT=8090"
       if (!api) print "BEACON_API=http://127.0.0.1:3500"
     }' "$env_file" > "$tmp"
   mv -- "$tmp" "$env_file"
@@ -85,7 +85,7 @@ CONTAINER_BEACON=beacon
 CONTAINER_VALIDATOR=validator
 CONTAINER_MEVBOOST=mev-boost
 BIND_ADDRESS=0.0.0.0
-PORT=8091
+PORT=8090
 GETH_P2P_PORT=30303
 BEACON_P2P_PORT=12000,13000
 BEACON_API=http://127.0.0.1:3500
@@ -97,7 +97,7 @@ fi
 cd "${TARGET}"
 docker compose up -d --build
 
-port="8091"
+port="8090"
 bind="0.0.0.0"
 while IFS= read -r line || [[ -n "${line}" ]]; do
   case "${line}" in
@@ -193,12 +193,12 @@ offer_controls() {
   echo "These clients can start on Docker restart or boot. Verify no other machine is signing these keys."
   read -r -p "Install/update Start and Restart controls with sudo? [y/N] " reply || return 0
   case "$reply" in y|Y|yes|YES|Yes) ;; *) echo "Keeping existing settings."; return 0 ;; esac
-  if [[ "$port" != 8090 ]] && command -v openssl >/dev/null && command -v ip >/dev/null; then
+  if [[ "$port" != 8091 ]] && command -v openssl >/dev/null && command -v ip >/dev/null; then
     mapfile -t addresses < <(python3 -I ops/setup_lan.py --list)
   fi
   if (( ${#addresses[@]} )); then
     printf 'Available private addresses: %s\n' "${addresses[@]}"
-    read -r -p "Enable direct LAN HTTPS on port 8090? [y/N, No selects local/SSH only] " reply || return 0
+    read -r -p "Enable direct LAN HTTPS on port 8091? [y/N, No selects local/SSH only] " reply || return 0
     case "$reply" in
       y|Y|yes|YES|Yes)
         read -r -p "Host address including prefix [${addresses[0]}]: " address || return 0
@@ -213,7 +213,7 @@ offer_controls() {
       *) options+=(--local) ;;
     esac
   else
-    echo "LAN setup unavailable. Check openssl, ip, a private IPv4 address and HTTP port (8090 is reserved for HTTPS)."
+    echo "LAN setup unavailable. Check openssl, ip, a private IPv4 address and HTTP port (8091 is reserved for HTTPS)."
     echo "Keeping any existing LAN configuration."
   fi
   sudo bash ops/enable-reboot.sh "${options[@]}" || return 1
