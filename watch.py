@@ -192,7 +192,44 @@ DIGITS = {
 }
 
 
-def big_digits(value, width, height):
+# Ten scanlines give curves a finer edge. Pack two into each terminal
+# row on shorter displays. Narrow punctuation leaves room for long timers.
+ROUND_DIGITS = {
+    "0": (28,62,99,99,99,99,99,99,62,28),
+    "1": (12,28,60,12,12,12,12,12,63,63),
+    "2": (62,127,99,3,6,12,24,48,127,127),
+    "3": (62,127,3,6,28,30,3,99,127,62),
+    "4": (6,14,30,54,102,102,127,127,6,6),
+    "5": (127,127,96,124,126,3,3,99,127,62),
+    "6": (14,30,48,96,124,126,99,99,62,28),
+    "7": (127,127,3,6,12,12,24,24,48,48),
+    "8": (28,62,99,99,62,62,99,99,62,28),
+    "9": (28,62,99,99,63,31,3,6,60,56),
+    ":": (0,0,3,3,0,0,3,3,0,0),
+    ".": (0,0,0,0,0,0,0,0,3,3),
+    "-": (0,0,0,0,62,62,0,0,0,0),
+}
+
+
+def big_digits(value, width, height, half_blocks=True):
+    if value and all(c in ROUND_DIGITS for c in value):
+        widths = [2 if c in ":." else 7 for c in value]
+        span = sum(widths) + len(value) - 1
+        if span <= width and (height >= 10 or half_blocks):
+            step = 1 if height >= 10 else 2
+            scale = 2 if step == 1 and span * 2 <= width else 1
+            rows = []
+            for y in range(0, 10, step):
+                parts = []
+                for c, size in zip(value, widths):
+                    top, bottom = ROUND_DIGITS[c][y], ROUND_DIGITS[c][y+step-1]
+                    # Keep internal markers ASCII through the log sanitizer.
+                    parts.append("".join(" _^#"[(2 if top & (1 << i) else 0) |
+                                                 (1 if bottom & (1 << i) else 0)] * scale
+                                         for i in reversed(range(size))))
+                rows.append((" " * scale).join(parts))
+            return rows
+    # Compact fallback for long values and ASCII-only terminals.
     if any(ch not in DIGITS for ch in value) or len(value)*4-1 > width:
         return [value[:width]]
     scale_y = 2 if height >= 10 and width >= (4*len(value)-1)*3 else 1
@@ -211,7 +248,7 @@ def board_fits(data, width, height):
     return width >= 114 and height >= 34 and sum(c.get("role") == "validator" for c in cards) == 1
 
 
-def dashboard_lines(data, width, height, now):
+def dashboard_lines(data, width, height, now, half_blocks=True):
     """Return bounded, colored cells. Details remain available on the normal pages."""
     output = []
     def put(y, x, label, level=""):
@@ -284,7 +321,7 @@ def dashboard_lines(data, width, height, now):
 
     def hero_card(col, title, value, level, caption):
         y,x,h = box(0,col,title)
-        digits = big_digits(value, size-4, h-5)
+        digits = big_digits(value, size-4, h-5, half_blocks)
         for i, line in enumerate(digits):
             put(y+2+(h-5-len(digits))//2+i, x+(size-len(line))//2, line, level)
         caption = clip(caption,size-4)
@@ -400,7 +437,8 @@ def interactive(screen, port, private):
         key = (id(data), private, w, h, error, int(time.time()), board)
         if layout != key:
             if board:
-                cells = dashboard_lines(data, w, h, time.time())
+                encoding = getattr(screen, "encoding", sys.stdout.encoding) or ""
+                cells = dashboard_lines(data, w, h, time.time(), encoding.lower().replace("-", "") == "utf8")
                 views = [("Dashboard", [])]
             else:
                 views = pages(data, private, w, h) if data else [("Connection", [(error, "warn")])]
@@ -414,11 +452,12 @@ def interactive(screen, port, private):
             if 0 <= y < h and w > 1:
                 try:
                     attr = colors.get(display_level(level, summary.get("level")), colors.get(level, 0))
-                    if board and re.fullmatch(r"[# ]+", text) and hasattr(curses, "A_REVERSE"):
-                        # Solid strokes made from colored spaces stay ASCII and
-                        # work even on terminals without Unicode block glyphs.
-                        for run in re.finditer(r"#+", text):
-                            screen.addnstr(y, x+run.start(), " "*len(run[0]), len(run[0]), attr | curses.A_REVERSE)
+                    if board and re.fullmatch(r"[#^_ ]+", text) and hasattr(curses, "A_REVERSE"):
+                        for run in re.finditer(r"#+|\^+|_+", text):
+                            marker, n = run[0][0], len(run[0])
+                            glyph = {"#": " ", "^": "▀", "_": "▄"}[marker]
+                            style = attr | curses.A_REVERSE if marker == "#" else attr
+                            screen.addnstr(y, x+run.start(), glyph*n, n, style)
                     else:
                         screen.addnstr(y, x, clean(text), w - 1 - x, attr)
                 except curses.error:

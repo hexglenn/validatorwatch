@@ -159,3 +159,12 @@ def test_down_highlights_only_neutral_terminal_cells():
             assert watch.display_level(level, recovered) == level
     for level in ("ok", "notice", "warn", "crit", "accent"):
         assert watch.display_level(level, "crit") == level
+
+
+def test_round_digits_and_ascii_fallback():
+    for value in ("0:23", "100", "99.1", "4567", "89", "1234567"):
+        for width, height in ((32, 5), (60, 10)):
+            rows = watch.big_digits(value, width, height)
+            assert len(rows) <= height and max(map(len, rows)) <= width
+            assert set("".join(watch.big_digits(value, width, height, False))) <= set(" #")
+    assert set("^_") <= set("".join(watch.big_digits("0", 32, 5)))

@@ -42,7 +42,7 @@ Use the up and down buttons beside any section heading to arrange the dashboard.
 
 ## Terminal dashboard
 
-For a single validator client, a private terminal at least **114 columns by 34 rows** opens a nine-card dashboard. The three oversized readings show scheduled validators, elapsed time since the last attestation and inclusion percentage. The numbers use colored terminal cells. SSH leaves font size under your terminal’s control. In Windows Terminal, use **Ctrl + Plus** to enlarge all text.
+For a single validator client, a private terminal at least **114 columns by 34 rows** opens a nine-card dashboard. The three oversized readings show scheduled validators, elapsed time since the last attestation and inclusion percentage. The rounded numbers use colored cells and UTF-8 half blocks, with compact digits for narrow cards or ASCII terminals. SSH leaves font size under your terminal’s control. In Windows Terminal, use **Ctrl + Plus** to enlarge all text.
 
 ![Large terminal dashboard with colored cards and oversized counters, sample data](terminal-dashboard.png)
 
