@@ -54,7 +54,21 @@ Press **Space** to cycle to the validator details.
 
 ![Validator terminal page showing votes, estimated voting yield, missed attestations and block history](terminal-validator.png)
 
-Run `validatorwatch` from your home directory or any SSH shell. The installer links the command into `~/.local/bin` and preserves existing commands. If your current shell has not picked up that directory, run `~/.local/bin/validatorwatch` or `python3 ~/validatorwatch/watch.py`. Ubuntu Python 3 provides the terminal libraries. No desktop or pip installation is needed.
+Press **Enter** at **Install the validatorwatch command for this user? [Y/n]**. On your next SSH login, run this from any directory.
+
+```bash
+validatorwatch
+```
+
+The shortcut links to the checkout from `~/.local/bin` and requires no sudo. If that directory is missing from PATH, the installer lists the shell startup files it will update before asking. It supports Bash login and interactive shells, Zsh and common POSIX login shells. Choosing **No** keeps existing settings. Unattended installs can create the shortcut but leave startup files alone. An existing unrelated command is preserved.
+
+To use the new shortcut immediately in the same Bash session when PATH was missing, run `export PATH="$PATH:$HOME/.local/bin" && validatorwatch`. You can always run `python3 ~/validatorwatch/watch.py` directly. No desktop or pip installation is needed.
+
+Over SSH, log in normally and type `validatorwatch`. The dashboard uses the remote terminal’s rows and columns and adapts as you resize your SSH window. To launch directly from a client without first opening a shell, request a terminal and quote the remote path to prevent local expansion.
+
+```bash
+ssh -t user@validator-host '~/.local/bin/validatorwatch'
+```
 
 The terminal uses the running dashboard’s loopback API and the port from the checkout’s `.env`. Use `--port 8090` to override it. Each refresh takes a new reading about every ten seconds. The display wraps and paginates on resize. Overview comes first, followed by validator duties and earnings. Private mode is on by default.
 

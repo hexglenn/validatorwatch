@@ -117,21 +117,83 @@ lan_ip="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
 
 echo
 echo "ValidatorWatch is running."
-# Use ~/.local/bin because ~/validatorwatch is already the checkout directory.
-# Keep unrelated commands intact and support shells that have not reloaded PATH.
-terminal="$HOME/.local/bin/validatorwatch"
-if command -v python3 >/dev/null && mkdir -p "$HOME/.local/bin" && chmod u+x "$PWD/watch.py"; then
-  if [[ ! -e "$terminal" && ! -L "$terminal" ]]; then
-    ln -s "$PWD/watch.py" "$terminal" || echo "Could not link $terminal"
+# ~/validatorwatch is the checkout directory. Link to the tracked client so
+# every checkout update also updates the command, without installing as root.
+offer_terminal() {
+  local bin="$HOME/.local/bin" client="$PWD/watch.py" reply current profile
+  local -a profiles=()
+  if ! command -v python3 >/dev/null; then
+    echo "Terminal monitoring requires Python 3."
+    return 0
   fi
-  if [[ "$terminal" -ef "$PWD/watch.py" ]]; then
-    echo "Terminal: ~/.local/bin/validatorwatch (or validatorwatch with ~/.local/bin on PATH)"
+  current=$(command -v validatorwatch || true)
+  if [[ -n "$current" && ! "$current" -ef "$client" ]] ||
+     [[ ( -e "$bin/validatorwatch" || -L "$bin/validatorwatch" ) && ! "$bin/validatorwatch" -ef "$client" ]]; then
+    echo "Existing validatorwatch command kept. Run python3 \"$client\" for this checkout."
+    return 0
+  fi
+  if [[ -n "$current" && -x "$client" ]]; then
+    echo "Terminal command already available: validatorwatch"
+    return 0
+  fi
+
+  # Avoid creating a higher-priority login file that would mask a user's profile.
+  if [[ ":${PATH}:" != *":$bin:"* ]]; then
+    case "${SHELL:-bash}" in
+      zsh|*/zsh) profiles=("${ZDOTDIR:-$HOME}/.zshrc") ;;
+      bash|*/bash)
+        profiles=("$HOME/.bashrc")
+        for profile in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+          if [[ -f "$profile" || "$profile" == "$HOME/.profile" ]]; then
+            profiles+=("$profile")
+            break
+          fi
+        done ;;
+      sh|*/sh|dash|*/dash|ksh|*/ksh) profiles=("$HOME/.profile") ;;
+    esac
+  fi
+  if [[ -t 0 ]]; then
+    echo "The terminal shortcut uses ~/.local/bin/validatorwatch. No sudo needed."
+    if (( ${#profiles[@]} )); then
+      printf 'Add ~/.local/bin to PATH in %s if needed.\n' "${profiles[@]}"
+    fi
+    read -r -p "Install the validatorwatch command for this user? [Y/n] " reply || return 0
+    case "$reply" in
+      ""|y|Y|yes|YES|Yes) ;;
+      *) echo "Terminal setup skipped. Existing settings kept."; return 0 ;;
+    esac
   else
-    echo "Terminal: python3 $TARGET/watch.py (existing command kept)"
+    # Preserve unattended installs' existing shortcut behavior without editing profiles.
+    profiles=()
   fi
-else
-  echo "Terminal dashboard needs Python 3. Run python3 $TARGET/watch.py when ready."
-fi
+  mkdir -p "$bin" || return 1
+  chmod u+x "$client" || return 1
+  if [[ ! "$bin/validatorwatch" -ef "$client" ]]; then
+    ln -s "$client" "$bin/validatorwatch" || return 1
+  fi
+  for profile in "${profiles[@]}"; do
+    if [[ -f "$profile" ]] && grep -Fqx '# ValidatorWatch terminal PATH' "$profile"; then
+      continue
+    fi
+    cat >> "$profile" <<'VW_PATH' || return 1
+
+# ValidatorWatch terminal PATH
+case ":${PATH}:" in
+  *":$HOME/.local/bin:"*) ;;
+  *) export PATH="${PATH}:$HOME/.local/bin" ;;
+esac
+VW_PATH
+  done
+  if [[ ":${PATH}:" == *":$bin:"* ]]; then
+    echo "Terminal command ready: validatorwatch"
+  elif (( ${#profiles[@]} )); then
+    echo "Next login: type validatorwatch"
+    echo 'For this shell now: export PATH="$PATH:$HOME/.local/bin" && validatorwatch'
+  else
+    echo 'Terminal: ~/.local/bin/validatorwatch (add ~/.local/bin to your shell PATH to use validatorwatch)'
+  fi
+}
+offer_terminal || echo "Terminal setup incomplete. Run python3 \"$PWD/watch.py\" instead." >&2
 if [[ "${bind}" == "0.0.0.0" || "${bind}" == "::" ]]; then
   echo "On this machine:  http://127.0.0.1:${port}"
   if [[ -n "${lan_ip}" ]]; then
