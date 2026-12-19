@@ -332,7 +332,7 @@ def _describe(container, spec: dict, log_lines: int) -> dict:
         "oom_killed": oom,
         "error_lines": error_lines,
         "warn_lines": warn_lines,
-        **({"prysm": prysm.collect(container, started, submission)}
+        **({"prysm": prysm.collect(container, started, submission, logs)}
            if spec["role"] == "validator" and status == "running" else {}),
         "logs": logs,
         "log_note": log_note,
@@ -360,3 +360,29 @@ def _logs(container, log_lines: int, validator=False) -> tuple[list[dict], int, 
     errors = sum(1 for line in classified if line["level"] == "error")
     warns = sum(1 for line in classified if line["level"] == "warn")
     return classified, errors, warns, note, submission
+
+
+# Only fixed event names and numeric operational fields can leave the host.
+# Free text, addresses, URLs and even arbitrary msg= values can expose identity.
+_LOG_EVENTS = ("Imported new chain segment", "Chain head was updated", "Forkchoice requested sync",
+               "Looking for peers", "Synced new block", "Finished applying state transition",
+               "Processed attestations", "Connected peers", "Peer summary", "Synced to",
+               "Received block", "New slot", "Block validated", "Delivering payload",
+               "Received bid", "Best bid", "No bid", "getHeader", "getPayload",
+               "registerValidator", "Connection refused", "Context deadline exceeded")
+_LOG_STATS = re.compile(r"(?<![\w])(?:slot|epoch|number|block|blocks|peers|connected|inbound|outbound|"
+                        r"txs|attestations|validators|finalizedEpoch|headSlot|status|statusCode)="
+                        r'"?(\d{1,12})(?="?(?:\s|$))', re.I)
+
+
+def display_logs(rows):
+    safe = []
+    for row in rows:
+        text = row.get("text", "")
+        event = next((name for name in _LOG_EVENTS if name.lower() in text.lower()), "")
+        fields = [m[0].replace('"', '') for m in _LOG_STATS.finditer(text)]
+        clock = re.search(r"(?<!\d)\d\d:\d\d:\d\d(?!\d)", text)
+        if event or fields:
+            safe.append(dict(level=row["level"], text=" ".join(filter(None, [
+                clock[0] if clock else "", event, *fields]))))
+    return safe

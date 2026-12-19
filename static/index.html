@@ -52,7 +52,10 @@
 
     <template x-if="celebration">
       <div class="celebration" role="status">
-        <span aria-hidden="true">✦</span> <strong x-text="celebration"></strong> <span aria-hidden="true">✦</span>
+        <span aria-hidden="true">✦ ★ ✦</span> <strong x-text="celebration"></strong> <span aria-hidden="true">✦ ★ ✦</span>
+        <div class="star-trails" aria-hidden="true">
+          <template x-for="n in 18" :key="n"><i :style="'--n:' + n + ';' + (n % 2 ? 'left' : 'right') + ':' + 'calc((100vw - 1200px) * ' + ((8 + n*37%84)/200) + ');animation-delay:-' + n*0.71 + 's'">✦</i></template>
+        </div>
       </div>
     </template>
     <div class="strip alerts" :data-level="level()" x-show="alerts().length" x-cloak>
@@ -100,6 +103,7 @@
             <form @submit.prevent="restartHost()">
               <h2>Restart host?</h2>
               <p>Set restart to always for geth, beacon and validator. Stop running clients in reverse order, then reboot. Exited clients will also start at boot. Confirm no other host signs with these keys. Voting will pause.</p>
+              <p class="hint">On the validator host, run <code>sudo cat /etc/validatorwatch/reboot.code</code></p>
               <label>Host confirmation code
                 <input type="password" x-ref="rebootCode" required autocomplete="off" pattern="[0-9a-f]{32}" maxlength="32">
               </label>
@@ -158,10 +162,11 @@
       <template x-for="client in clients()" :key="'history-' + client.id">
         <div>
           <p class="hint" x-show="clients().length > 1" x-text="client.title"></p>
+          <p class="hint">Observed duties only. Missing logs or monitoring gaps can lower these totals.</p>
           <div class="cards">
-            <article class="card" :data-level="client.activity?.missed ? 'warn' : 'unknown'">
+            <article class="card" :data-level="client.prysm?.attestation?.level || 'unknown'">
               <p class="label">Missed attestations · 24h</p>
-              <p class="figure" :class="client.activity?.missed ? 'level-warn' : 'level-ok'"
+              <p class="figure" :class="levelClass(client.prysm?.attestation?.level)"
                  x-text="client.activity?.samples ? client.activity.missed + (hidden ? '' : ' / ' + client.activity.duties) : '—'"></p>
               <p class="hint" x-text="client.activity?.samples ? (hidden ? '' : 'Missed / observed duties · ') + client.activity.samples + ' complete epochs' : 'Waiting for complete vote records'"></p>
               <div class="reading" title="Latest successful submission logged by this client. Inclusion is tracked separately.">
@@ -169,7 +174,9 @@
                 <strong style="font-variant-numeric: tabular-nums" :class="levelClass(client.prysm?.attestation?.level)"
                         x-text="attestationAge(client.prysm?.last_attestation)"></strong>
               </div>
-              <p class="hint" x-show="attestationRule(client.prysm)" x-text="attestationRule(client.prysm)"></p>
+              <p class="hint" x-text="client.prysm?.attestation?.reason || ''"></p>
+              <p class="hint" x-show="!hidden && client.activity?.first_submission"
+                 x-text="client.activity?.first_submission ? 'First attestation observed · ' + new Date(client.activity.first_submission * 1000).toLocaleString() : ''"></p>
               <details x-show="client.activity?.missed">
                 <summary>Recent misses</summary>
                 <template x-for="row in client.activity?.history || []" :key="row.epoch">
@@ -178,9 +185,10 @@
               </details>
             </article>
             <article class="card">
-              <p class="label">Block proposals</p>
-              <p class="figure" x-text="client.activity ? (client.activity.totals.submitted || 0) + ' submitted' : '—'"></p>
-              <p class="hint" x-show="client.activity" x-text="(client.activity?.totals?.chosen || 0) + ' scheduled · ' + (client.activity?.totals?.failed || 0) + ' failed'"></p>
+              <p class="label">Block proposals · 30 days</p>
+              <p class="figure" x-text="client.activity ? (client.activity.month?.submitted || 0) + ' submitted' : '—'"></p>
+              <p class="hint" x-show="client.activity" x-text="(client.activity?.month?.chosen || 0) + ' scheduled · ' + (client.activity?.month?.failed || 0) + ' failed'"></p>
+              <p class="hint" x-show="client.activity?.year" x-text="'365 days · ' + (client.activity?.year?.submitted || 0) + ' submitted · ' + (client.activity?.year?.chosen || 0) + ' scheduled · ' + (client.activity?.year?.failed || 0) + ' failed'"></p>
               <p class="hint" x-text="'Last selection · ' + since(client.activity?.last?.chosen)"></p>
               <p class="hint" x-text="'Last submission · ' + since(client.activity?.last?.submitted)"></p>
               <p class="hint level-ok" x-show="client.prysm?.proposal_slots?.length" x-text="'Assigned slots · ' + (client.prysm?.proposal_slots || []).join(', ')"></p>
@@ -192,10 +200,11 @@
               </details>
             </article>
             <article class="card" :data-level="client.activity?.sync ? 'ok' : 'unknown'">
-              <p class="label">Sync committee</p>
-              <p class="figure" :class="client.activity?.sync ? 'level-ok' : ''" x-text="client.activity?.sync == null ? '—' : client.activity.sync + ' active'"></p>
+              <p class="label">Sync committee · 30 days</p>
+              <p class="figure" :class="client.activity?.sync ? 'level-ok' : ''" x-text="client.activity?.month ? (client.activity.month.committee || 0) + ' memberships' : '—'"></p>
               <p class="hint" x-text="'Last observed selection · ' + since(client.activity?.last?.committee)"></p>
-              <p class="hint" x-show="client.activity" x-text="(client.activity?.committee_periods ?? 0) + ' periods observed · ' + (client.activity?.totals?.committee ?? 0) + ' total memberships'"></p>
+              <p class="hint" x-text="client.activity?.sync == null ? 'Live membership unavailable' : client.activity.sync + ' active now'"></p>
+              <p class="hint" x-show="client.activity?.year" x-text="'365 days · ' + (client.activity?.year?.committee || 0) + ' memberships observed'"></p>
             </article>
           </div>
         </div>
@@ -336,6 +345,7 @@
             <input type="checkbox" x-ref="exclusive" :required="startRole === 'validator'">
             I verified these keys are inactive on all other machines and the original slashing protection database is intact. Duplicate signing can cause slashing.
           </label>
+          <p class="hint">On the validator host, run <code>sudo cat /etc/validatorwatch/reboot.code</code></p>
           <label>Host confirmation code
             <input type="password" x-ref="startCode" required autocomplete="off" pattern="[0-9a-f]{32}" maxlength="32">
           </label>
@@ -351,7 +361,7 @@
             <div class="card-top">
               <div>
                 <p class="label" x-text="card.title"></p>
-                <p class="name" x-text="card.name || 'not set'"></p>
+                <p class="name" x-show="!hidden" x-text="card.name || 'not set'"></p>
               </div>
               <button type="button" class="pill start-button" x-show="canStart(card)" :disabled="rebootBusy"
                       :aria-label="'Start ' + card.title" @click="openStart(card)">Start</button>
@@ -375,6 +385,14 @@
             </dl>
             <p class="hint" x-text="containerMeta(card)"></p>
             <p class="hint" x-show="card.detail" x-text="card.detail"></p>
+            <template x-if="!hidden && card.role !== 'validator'">
+              <div class="logs">
+                <template x-for="(line, index) in card.logs || []" :key="index">
+                  <div class="log" :class="'log-' + line.level" x-text="line.text"></div>
+                </template>
+                <p class="log quiet" x-show="!card.logs?.length">No shareable log entries</p>
+              </div>
+            </template>
           </article>
         </template>
       </div>

@@ -96,3 +96,38 @@ def test_projection_waits_for_data_and_separates_recipients():
     activity.update(db, {}, dict(wallets=[wallet]), 90000)
     assert wallet["eta"]["state"] == "learning"
     assert wallet["address"] not in str(db.execute("SELECT * FROM observations").fetchall())
+
+
+def test_dated_backfill_and_rolling_windows():
+    stamp = 1735689600
+    lines = ['2025-01-01T00:00:00Z msg="Submitted new attestations" slot=1',
+             '2025-01-01T00:00:00Z msg="Submitted new block" slot=2',
+             '2025-01-01T00:00:00Z msg="Schedule for epoch 123" proposerCount=1']
+    first, events = prysm.retained_events(lines, stamp+100)
+    assert first == stamp
+    card = dict(id="v", role="validator", prysm=dict(_events=events, _first=first))
+    db = sqlite3.connect(":memory:")
+    for days in (1, 31, 366):
+        activity.update(db, {}, dict(containers=[card]), stamp+days*86400)
+        a = card["activity"]
+        assert a["month"].get("submitted",0) == int(days <= 30)
+        assert a["year"].get("chosen",0) == int(days <= 365)
+        assert a["first_submission"] == stamp
+
+
+def test_proposal_schedule_refreshes_cached_metrics(monkeypatch):
+    from datetime import datetime, timezone
+    stamp = 1735689600
+    monkeypatch.setattr(prysm, "_CACHE", {})
+    monkeypatch.setattr(prysm.time, "time", lambda: stamp+1)
+    monkeypatch.setattr(prysm, "local_statuses", lambda: {})
+    lines = ["2025-01-01T00:00:00Z Schedule for epoch 100 attesterCount=12 proposerCount=0"]
+    class Client:
+        id = "test"
+        def logs(self, **kwargs):
+            return "\n".join(lines).encode()
+    started = datetime.fromtimestamp(stamp-500, timezone.utc)
+    assert not prysm.collect(Client(), started)["schedules"]
+    lines.append("2025-01-01T00:00:01Z Schedule for epoch 101 attesterCount=12 proposerCount=1")
+    result = prysm.collect(Client(), started, tail=[{"text":lines[-1]}])
+    assert result["schedules"] == {101:1}

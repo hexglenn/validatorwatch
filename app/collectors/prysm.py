@@ -38,36 +38,28 @@ def parse(lines, history=None):
     """Use schedules for counts and cumulative summaries for alerts. Keep recent deltas."""
     count = epoch = batch = None
     schedules, proposals, misses = {}, {}, {}
-    duty_times = {}
+    vote_times, event_times = {}, {}
     launch = {}
     latest_inclusion = None
     groups = defaultdict(dict)
     completed = set()
+    scheduled_counts = {}
     for line in lines:
         match = re.search(r"Schedule for epoch (\d+)", line)
         if match:
             epoch = integer(match[1])
             fields = dict(FIELD.findall(line))
             count = integer(fields.get("attesterCount"))
+            scheduled_counts[epoch] = count
             assigned = integer(fields.get("proposerCount"))
             if epoch is not None and assigned:
                 schedules[epoch] = assigned
-        elif "Duties schedule" in line and "timeUntilDuty=" in line:
-            # Prysm logs a Go duration relative to the Docker timestamp.
-            # Retain one time per slot, never the public keys in the same line.
-            fields = dict(FIELD.findall(line))
-            delay = re.fullmatch(r"(?:(\d+)m)?(\d+)s", fields.get("timeUntilDuty", ""))
-            stamp = parse_docker_time(line.partition(" ")[0])
-            slot = integer(fields.get("slot"))
-            if (delay and stamp and stamp.tzinfo and slot is not None
-                    and integer(fields.get("attesterCount"))):
-                seconds = int(delay[1] or 0) * 60 + int(delay[2])
-                if 0 < seconds <= EPOCH:
-                    duty_times[slot] = stamp.timestamp() + seconds
+                event_times[("chosen", epoch)] = log_time(line)
         elif "Submitted new block" in line or "Failed to propose block" in line:
             slot = integer(dict(FIELD.findall(line)).get("slot"))
             if slot is not None:
                 proposals[slot] = "submitted" if "Submitted new block" in line else "failed"
+                event_times[(proposals[slot], slot)] = log_time(line)
         elif "Vote summary since launch" in line:
             launch = dict(FIELD.findall(line))
         elif "Previous epoch voting summary" in line:
@@ -83,9 +75,10 @@ def parse(lines, history=None):
             batch = integer(aggregate.get("epoch"))
             latest_inclusion = number(aggregate.get("attestationInclusionPct"))
             completed.add(batch)
+            vote_times[batch] = log_time(line)
 
     result = {"count": count, "epoch": epoch, "votes": {}, "epochs": integer(launch.get("numberOfEpochs"))}
-    result.update(schedules=schedules, proposals=proposals, misses=misses, duty_times=sorted(duty_times.values()))
+    result.update(schedules=schedules, proposals=proposals, misses=misses, _vote_times=vote_times, _event_times=event_times)
     if latest_inclusion is not None and 0 <= latest_inclusion <= 100:
         result["last_inclusion"] = latest_inclusion
         result["last_epoch"] = batch
@@ -102,7 +95,7 @@ def parse(lines, history=None):
         history = {}
     for index in completed:
         rows = groups.get(index, {})
-        if index is None or len(rows) != count or not epoch - 4 <= index <= epoch - 1:
+        if index is None or len(rows) != count or scheduled_counts.get(index, count) != count or not epoch - 14 <= index <= epoch - 1:
             continue
         # Match Prysm's included = source OR target. Rounded aggregate
         # percentages cannot give exact miss counts for large sets.
@@ -218,32 +211,84 @@ def last_submission(lines):
     return None
 
 
-def attestation_health(metrics, now, since, count):
-    """Detect an unusually quiet client, not a missed vote by a particular key."""
-    last = metrics.get("last_attestation")
-    baseline = last or since
-    if count == 0 or baseline is None:
-        return {"level": "unknown"}
-    due = next((t for t in metrics.get("duty_times", []) if t > baseline + 1), None)
-    if due is not None:
-        basis = "schedule"
-    elif count:
-        # Approximate a conservative quiet gap across two adjacent 32-slot
-        # epochs. Condition on one duty at the start of the interval. The
-        # other 2n-1 duties are modeled as uniform over 64 slots. Use a 1e-4
-        # tail and cap at the longest possible normal gap (slot 0 to slot 63).
-        slots = max(1, min(63, math.ceil(64 * (1 - 0.0001 ** (1 / (2 * count - 1))))))
-        due = baseline + slots * 10
-        basis = "count"
+def log_time(line):
+    stamp = parse_docker_time(line.partition(" ")[0])
+    return stamp.timestamp() if stamp and stamp.tzinfo else None
+
+
+def retained_events(lines, now):
+    """Scan retained lines once, keeping only dated duty evidence, never keys."""
+    events = {}
+    first = None
+    for line in lines:
+        if "Submitted new attestation" in line:
+            stamp = last_submission([line])
+            if stamp and stamp <= now:
+                first = min(first or stamp, stamp)
+        elif any(tag in line for tag in ("Submitted new block", "Failed to propose block", "Schedule for epoch")):
+            row = parse([line])
+            for (kind, index), stamp in row["_event_times"].items():
+                if stamp and stamp <= now:
+                    events.setdefault((kind, index), (row["schedules"].get(index, 1), stamp))
+    return first, events
+
+
+def miss_limits(count):
+    """Policy per additional key, rounded to nearest whole miss (ties down)."""
+    extra = count - 1
+    return tuple(base + (2 * extra * numerator + denominator - 1) // (2 * denominator)
+                 for base, numerator, denominator in (
+                     (3, 19, 8), (5, 4, 1),  # recovery warning and failure
+                     (3, 1, 2), (2, 1, 12), (3, 1, 5)))  # short, lag, chronic
+
+
+def attestation_health(rows, now, started, count):
+    """Rows are (epoch, actual misses, scheduled keys, Docker summary time)."""
+    def status(level, reason):
+        return dict(level=level, reason=reason)
+    if not started or started > now:
+        return status("unknown", "Waiting for client uptime")
+    age = now - started
+    if age < 900:
+        return status("ok", "Startup grace period · first 15 minutes")
+    if not count:
+        return status("unknown", "Waiting for schedule")
+    rows = sorted((r for r in rows if max(started, now-3600) <= r[3] <= now), reverse=True)
+    if not rows or rows[0][2] != count:
+        return status("unknown", "Waiting for complete vote records")
+    def missed(seconds):
+        return sum(int(v) for _, v, n, stamp in rows if n == count and stamp >= now-seconds)
+    recovery = age <= 1800
+    warn, fail, short, lag, chronic = miss_limits(count)
+    # Use contiguous complete epochs only. No data never counts as a miss.
+    streak = 0
+    for epoch, value, n, _ in rows:
+        if n != count or value != n or epoch != rows[0][0] - streak:
+            break
+        streak += 1
+    if recovery:
+        n = missed(1500)
+        if streak >= 5 or n >= fail:
+            return status("crit", f"{streak} consecutive missed epochs" if streak >= 5 else f"{n} misses in 25 min")
+        if streak >= 3 or n >= warn:
+            return status("warn", f"{streak} consecutive missed epochs" if streak >= 3 else f"{n} misses in 25 min")
     else:
-        return {"level": "unknown"}
-    # Allow slot processing, batched log emission and the normal poll delay.
-    yellow, red = due + 30, due + 90
-    level = "crit" if now >= red else "warn" if now >= yellow else "ok" if last else "unknown"
-    return dict(level=level, basis=basis, yellow_at=yellow, red_at=red, count=count)
+        if streak >= 3:
+            return status("crit", f"{streak} consecutive missed epochs")
+        if missed(318) >= short:
+            return status("crit", f"{missed(318)} misses in 5.3 min")
+        if streak >= 2:
+            return status("warn", f"{streak} consecutive missed epochs")
+        if missed(900) >= lag:
+            return status("warn", f"{missed(900)} misses in 15 min")
+        if missed(3600) >= chronic:
+            return status("warn", f"{missed(3600)} misses in 60 min")
+    if now - rows[0][3] > 2 * EPOCH:
+        return status("unknown", "Waiting for fresh vote records")
+    return status("ok", "Within limits for recorded votes")
 
 
-def collect(container, started, recent=None):
+def collect(container, started, recent=None, tail=()):
     """Bound Docker I/O, expire old schedules and invalidate cache on restart."""
     now = time.time()
     key = (getattr(container, "id", None), started)
@@ -252,8 +297,7 @@ def collect(container, started, recent=None):
     # The cache key includes the launch time, so restarts clear the timer.
     minimum = started.timestamp() if started else 0
     previous = result.get("last_attestation")
-    tracking = result.get("tracking_since")
-    known_count = result.get("attestation", {}).get("count")
+    records = dict(result.get("_records", {}))
 
     def with_submission(metrics, *candidates):
         valid = [t for t in (previous, recent, *candidates)
@@ -261,33 +305,50 @@ def collect(container, started, recent=None):
         updated = dict(metrics)
         if valid:
             updated["last_attestation"] = max(valid)
-        # Keep timing a stalled client when its last schedule ages out of the
-        # bounded log scan. Never reuse this count as a fresh fleet reading.
-        count = metrics.get("count")
-        if count is None:
-            count = known_count
-        if count:
-            updated["tracking_since"] = tracking or now
-        else:
-            updated.pop("tracking_since", None)
+        for epoch, (miss, total) in metrics.get("misses", {}).items():
+            stamp = metrics.get("_vote_times", {}).get(epoch)
+            if stamp and minimum <= stamp <= now:
+                records[epoch] = (epoch, miss, total, stamp)
+        updated["_records"] = {k:v for k,v in records.items() if v[3] >= now-3600}
         epochs = updated.get("epochs")
         if epochs is None and started:
             epochs = int((now - minimum) // EPOCH)
         updated["vote_levels"] = {k: vote_level(k, v, epochs) for k, v in updated.get("votes", {}).items()}
-        updated["attestation"] = attestation_health(updated, now, updated.get("tracking_since"), count)
+        updated["attestation"] = attestation_health(updated["_records"].values(), now, minimum, updated.get("count"))
         return updated
 
-    if 0 <= now - checked < 60:
+    # During a pending proposal, recheck outcomes on each dashboard poll.
+    pending = result.get("schedules", {}).get(result.get("epoch"), 0)
+    if pending:
+        pending -= sum(slot // 32 == result.get("epoch") for slot in result.get("proposals", {}))
+    # The short tail is available at each refresh. A new schedule or
+    # outcome invalidates the longer scan immediately, once per event.
+    changed = False
+    for row in tail:
+        line = row["text"]
+        if "Schedule for epoch" in line or "Submitted new block" in line or "Failed to propose block" in line:
+            observation = parse([line])
+            if ((observation["epoch"] or 0) > (result.get("epoch") or 0)
+                    or any(slot not in result.get("proposals", {}) for slot in observation["proposals"])):
+                changed = True
+                break
+    if 0 <= now - checked < 60 and pending <= 0 and not changed:
         result = with_submission(result)
         _CACHE[key] = checked, result, history
         return result
     scanned = None
     try:
-        since = max(int(now - 3 * EPOCH), int(started.timestamp()) if started else 0)
+        since = 0 if not checked else max(int(now - 3 * EPOCH), int(minimum))
         raw = container.logs(since=since, tail=20000, timestamps=True)
         lines = raw.decode(errors="replace").splitlines()
+        first, events = retained_events(lines, now) if not checked else (None, {})
         scanned = last_submission(lines)
+        if not checked:
+            # Older launches can supply history but never live health or timers.
+            lines = [line for line in lines if max(minimum, now - 3600) <= (log_time(line) or 0) <= now]
         result = parse(lines, history)
+        result["_first"] = first or scanned
+        result["_events"] = events
         if result.get("count") is not None and "," not in os.getenv("CONTAINER_VALIDATOR", ""):
             statuses = local_statuses()
             if statuses.get("assigned") == result["count"]:

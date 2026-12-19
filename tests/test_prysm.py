@@ -151,39 +151,30 @@ def test_submission_uses_docker_utc_and_new_logs_during_cache(monkeypatch):
     assert "last_attestation" not in prysm.collect(client, restart, recent)
 
 
-def test_attestation_schedule_takes_priority_and_recovers():
-    from app.collectors.prysm import attestation_health
-    t = 1735689600
-    metrics = parse([
-        '2025-01-01T00:00:00Z msg="Schedule for epoch 501" attesterCount=25',
-        '2025-01-01T00:00:00Z msg="Duties schedule" slot=16033 timeUntilDuty=10s proposerPubkey=ignored',
-        '2025-01-01T00:00:00Z msg="Duties schedule" slot=16050 timeUntilDuty=3m0s attesterCount=2',
-    ])
-    assert metrics["duty_times"] == [t+180]
-    metrics["last_attestation"] = t-50
-    for seconds, level in ((209,"ok"), (210,"warn"), (269,"warn"), (270,"crit")):
-        timing = attestation_health(metrics, t+seconds, t, 25)
-        assert timing["basis"] == "schedule" and timing["level"] == level
-    metrics["attestation"] = timing
-    card = {"title":"Validator", "running": True, "prysm":metrics}
-    result = build_summary({}, {"containers":[card]}, {}, {})
-    assert result["level"] == "warn" and "prolonged" in result["headline"]
-    metrics["last_attestation"] = t+271
-    metrics["attestation"] = attestation_health(metrics, t+272, t, 25)
-    assert metrics["attestation"]["level"] == "ok"
-    assert not build_summary({}, {"containers":[card]}, {}, {})["attestation_alerts"]
-
-
-def test_count_based_attestation_thresholds_and_startup():
-    from app.collectors.prysm import attestation_health
-    limits = [attestation_health({"last_attestation": 1000}, 1010, 1000, n)
-              for n in (1, 5, 25, 1234)]
-    assert [check["yellow_at"]-1000 for check in limits] == [660, 440, 140, 40]
-    assert all(check["red_at"]-check["yellow_at"] == 60 for check in limits)
-    assert attestation_health({}, 1100, 1000, 25)["level"] == "unknown"
-    assert attestation_health({}, 1150, 1000, 25)["level"] == "warn"
-    assert attestation_health({}, 1300, 1000, 25)["level"] == "crit"
-    assert attestation_health({}, 1300, 1000, 0)["level"] == "unknown"
+def test_miss_rules_and_startup():
+    from app.collectors.prysm import attestation_health, miss_limits
+    assert miss_limits(1) == (3,5,3,2,3)
+    assert miss_limits(10) == (24,41,7,3,5)
+    assert miss_limits(25) == (60,101,15,4,8)
+    assert miss_limits(100) == (238,401,52,10,23)
+    def health(n, misses, age=4000, step=320):
+        rows = [(100-i, m, n, 5000-i*step) for i,m in enumerate(misses)]
+        return attestation_health(rows, 5000, 5000-age, n)
+    assert health(1, [1,1,1], 899)["level"] == "ok"
+    assert health(1, [1,1,1], 900)["level"] == "warn"
+    assert health(1, [1]*5, 1800)["level"] == "crit"
+    assert health(1, [1,1], 1801)["level"] == "warn"
+    assert health(1, [1,1,1])["level"] == "crit"
+    assert health(10, [7])["level"] == "crit"
+    assert health(25, [4])["level"] == "warn"
+    assert health(25, [2,2,2,2], step=1000)["level"] == "warn"
+    assert health(25, [2,2,2,2], step=1300)["level"] == "ok"
+    assert health(100, [52])["level"] == "crit"
+    assert health(25, [])["level"] == "unknown"
+    assert health(1, [0])["level"] == "ok"
+    card = dict(title="Validator", running=True, prysm=dict(attestation=health(25, [15])))
+    summary = build_summary({}, {"containers":[card]}, {}, {})
+    assert summary["level"] == "crit" and "15 misses" in summary["headline"]
 
 
 def test_launch_bands_and_vote_notices():

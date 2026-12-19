@@ -155,3 +155,19 @@ def test_private_metrics_and_no_raw_logs(monkeypatch):
     assert "Validator schedule needs attention" in private.text
     for value in ("2345", "2346", "123456789", "45678"):
         assert value not in str(private.json()["containers"]) and value in visible.text
+
+
+def test_filtered_logs_and_private_first_submission(monkeypatch):
+    _install(monkeypatch)
+    monkeypatch.setattr("app.main.activity.collect", lambda *args: None)
+    monkeypatch.setattr("app.main.collect_containers", lambda settings: dict(available=True, containers=[
+        dict(id="validator",role="validator",title="Validator",level=OK,
+             activity=dict(first_submission=12345), logs=[dict(text="slot=777",level="info")]),
+        dict(id="geth",role="geth",title="Geth",level=OK,
+             logs=[dict(text="Imported new chain segment number=852 address=private123",level="info")])]))
+    client = TestClient(app)
+    public = client.get("/api/status").text
+    private = client.get("/api/status?private=true").text
+    assert "number=852" in public and "number=852" not in private
+    assert "private123" not in public and "slot=777" not in public
+    assert "first_submission" in public and "first_submission" not in private

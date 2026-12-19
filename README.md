@@ -119,7 +119,7 @@ After you edit `.env`, run the update command below. Every other setting, includ
 
 ## Validator activity
 
-Use **Light** or **Dark** to switch themes. **Hide info** requests a redacted snapshot without the hostname, LAN addresses, public IP history, advertised IP, fee recipient addresses, balances, rewards, prices, attester counts, duty totals, DDNS or disk paths. APY stays visible. Raw logs are excluded from both modes. Use Docker locally for logs. Matching counts display once (25), while mismatches show both values (25/26). Both preferences persist in this browser. Hide the browser address bar separately when sharing your screen. Anyone who can reach the dashboard can still request the regular API.
+Use **Light** or **Dark** to switch themes. **Hide info** requests a redacted snapshot without the hostname, LAN addresses, public IP history, advertised IP, fee recipient addresses, balances, rewards, prices, attester counts, duty totals, DDNS or disk paths. APY stays visible. Show info restores filtered operational log entries for Geth, Beacon and MEV-Boost. Validator logs and arbitrary log text stay local. The first observed submission date appears only with Show info. Matching counts display once (25), while mismatches show both values (25/26). Both preferences persist in this browser. Hide the browser address bar separately when sharing your screen. Anyone who can reach the dashboard can still request the regular API.
 
 The scheduled count comes from Prysm’s latest epoch schedule. With one validator client the dashboard checks local Prysm metrics on port 8081. When the active and exiting counts match the schedule, it shows scheduled / reported keys and separates pending, deposited and unknown keys. A missing or inconsistent reading leaves only the scheduled count. Set `EXPECTED_VALIDATORS` in `.env` to override the denominator, including for multiple clients. Assigned duties alone cannot confirm that each validator signed.
 
@@ -151,10 +151,16 @@ Cumulative inclusion uses completed epochs since validator launch, falling back 
 | 67–269 | <96% | >98% |
 | 270+ | <98% | ≥99% |
 
-- **Last attestation** counts up every second from the latest submission logged by that client. It resets on the next refresh that sees a newer submission. Green means the client is within its expected window. When Prysm logs an upcoming attester duty, yellow starts 30 seconds after that slot and red starts 90 seconds after it. Otherwise a conservative estimate uses the scheduled validator count. Only the alert timing uses this estimate. Until a submission is logged for this launch, no elapsed time is shown. Color and alerts update with each reading. A late submission raises a top warning and a new submission clears the gap. Missing logs can also trigger this warning. The timer alone cannot prove inclusion or the health of every key.
-- **Missed attestations** shows exact misses in complete observed epochs over the last 24 hours. Expand recent misses for the epoch breakdown. Gaps in monitoring or incomplete logs can reduce coverage.
-- **Block proposals** tracks scheduled, submitted and explicitly failed proposals across all retained history. Submission alone cannot prove the block was accepted. **Sync committee** shows current membership, all observed periods and total memberships. It needs per-account Prysm metrics. Removing the data volume loses this history. Previously expired events cannot be restored. Times show when ValidatorWatch first observed each event.
-- **Disk free** estimates time remaining from up to seven days of readings. It needs at least 24 hours of data and warns when a disk could fill within 14 days. Large downloads or cleanup can temporarily skew the trend.
+- **Last attestation** counts from the last successful submission logged by this client since launch. Its color follows recorded missed votes. The first 15 minutes suppress missed-vote alerts. Recovery runs through minute 30. See [the scaling formula](docs/TECHNICAL.md#attestation-timing).
+- **Missed attestations** counts complete recorded epochs over 24 hours. Incomplete records and silence never count as misses.
+- **Block proposals and sync committees** show rolling 30-day and 365-day observations. Live membership is separate. These are local records across restarts, not lifetime totals. Submitted does not guarantee acceptance. Committee history begins with available per-account metric observations. Stars follow observed selections until an outcome, slot progression or updated membership ends the indication. Polling can miss short duties.
+- **First attestation observed** is the earliest dated submission found for this client, including prior launches. Rotation and container replacement can remove earlier evidence. This is not an activation date.
+
+Startup checks up to 20,000 retained lines. To search older logs from the same validator client, optionally run the following once from the project directory. This streams all retained lines locally, deduplicates proposal records and updates the earliest submission. It cannot recover rotated logs or reconstruct past committee gauges.
+
+```bash
+sudo docker logs --timestamps validator 2>&1 | docker compose exec -T validatorwatch python -m app.collectors.backfill
+```
 
 See [collection and retention details](docs/TECHNICAL.md#local-observations).
 

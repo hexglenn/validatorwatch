@@ -66,6 +66,11 @@ def sections(data, private):
     alerts.update(summary.get("attestation_alerts", {}))
     lines = [("! " + msg, alerts.get(msg, "notice" if msg == summary.get("reboot_notice") else "warn"))
              for msg in summary.get("alerts", [])]
+    for card in cards:
+        if card.get("prysm", {}).get("selected"):
+            lines.append(("*** Selected to propose a block! ***", "ok"))
+        if card.get("activity", {}).get("sync"):
+            lines.append(("*** Sync committee duty active! ***", "ok"))
     lines += [(("" if private else "Scheduled " + total + "   ") + (host.get("os", {}).get("name") or "System") + " updates " + fmt(maintenance.get("updates")), "bold"),
               ("CPU " + fmt(host.get("cpu", {}).get("percent"), "%") +
                "   RAM " + fmt(host.get("memory", {}).get("percent"), "%") +
@@ -117,16 +122,26 @@ def sections(data, private):
         if activity.get("samples"):
             rows.append((f"Missed 24h   {activity['missed']}" + ("" if private else f"/{activity['duties']} observed"), "bold"))
         if activity:
-            totals = activity["totals"]
-            rows += [(f"Blocks       {totals.get('chosen',0)} scheduled  {totals.get('submitted',0)} submitted  "
-                      f"{totals.get('failed',0)} failed", ""),
-                     ("Sync committee: " + fmt(activity.get("sync")) + " active  Total: " + fmt(activity.get("committee_periods")) + " periods", "")]
+            if not private and activity.get("first_submission"):
+                rows.append(("First attestation observed " + time.strftime("%Y-%m-%d %H:%M UTC",
+                             time.gmtime(activity["first_submission"])), ""))
+            for window, days in (("month", 30), ("year", 365)):
+                if window in activity:
+                    totals = activity[window]
+                    rows.extend([(f"{days}d blocks   {totals.get('chosen',0)} scheduled  "
+                                  f"{totals.get('submitted',0)} submitted  {totals.get('failed',0)} failed", ""),
+                                 (f"{days}d committee memberships  {totals.get('committee',0)}", "")])
+            rows.append(("Sync committee: " + fmt(activity.get("sync")) + " active", ""))
             for event in activity["recent"]:
                 rows.append((time.strftime("%m-%d %H:%M UTC", time.gmtime(event["at"])) +
                              f"  {event['kind']} #{event['index']}", "warn" if event["kind"] == "failed" else "ok"))
             rows.extend((f"Epoch {r['epoch']}  missed {r['missed']}" + ("" if private else f"/{r['duties']}"), "warn") for r in activity["history"])
         yield card["title"], rows
     if not private:
+        for card in cards:
+            if card.get("role") != "validator" and card.get("logs"):
+                yield card["title"] + " logs", [(row["text"], {"error":"crit", "warn":"warn"}.get(row.get("level")))
+                                                for row in reversed(card["logs"])]
         for wallet in containers.get("wallets", []):
             eta = wallet.get("eta", {})
             estimate = {"ready": "Target reached", "learning": "Learning (1h minimum)",
@@ -342,7 +357,7 @@ def dashboard_lines(data, width, height, now, half_blocks=True, private=True):
         hero_card(0, "Scheduled validators", fmt(count), count_level,
                   ("Expected " + fmt(expected) + "  /  " if expected and expected != count else "") +
                   "Pending " + fmt(fleet.get("accounts",{}).get("pending")))
-    caption = {"crit":"Prolonged gap", "warn":"Submission overdue", "ok":"Since submission"}.get(timing.get("level"), "Waiting for data")
+    caption = timing.get("reason") or ("Since submission" if last else "Waiting for data")
     hero_card(1, "Last attestation  m:ss", elapsed, timing.get("level"), caption)
     inclusion = votes.get("Inclusion")
     hero_card(2, "Inclusion  %", f"{inclusion:g}" if inclusion is not None else "-",
@@ -381,13 +396,20 @@ def dashboard_lines(data, width, height, now, half_blocks=True, private=True):
         if key != "mev":
             rows.append((title+" peers",fmt(item.get("peers")),"bold"))
     table(2,1,"Chain",rows)
-    totals = activity.get("totals",{})
-    table(2,2,"Duties",[
+    totals = activity.get("month",{})
+    table(2,2,"Observed duties  30d",[
         ("Epoch",fmt(metrics.get("epoch")),"bold"),
         ("Scheduled blocks",fmt(totals.get("chosen",0)) if activity else "-",""),
         ("Submitted",fmt(totals.get("submitted",0)) if activity else "-","ok" if totals.get("submitted") else ""),
         ("Failed",fmt(totals.get("failed",0)) if activity else "-","warn" if totals.get("failed") else ""),
-        ("Sync committee",fmt(activity.get("sync")),"ok" if activity.get("sync") else "")])
+        ("Memberships",fmt(totals.get("committee",0)) if activity else "-","ok" if activity.get("sync") else "")])
+    celebrations = []
+    if metrics.get("selected"):
+        celebrations.append("Block proposer selected!")
+    if activity.get("sync"):
+        celebrations.append("Sync committee active!")
+    if celebrations:
+        put(2, 1, "*** " + "  ***  ".join(celebrations) + " ***", "ok")
     put(height-1,1,"D details   Space / Tab pages   P " + ("show" if private else "hide") + " private data   R refresh   Q quit","bold")
     return output
 

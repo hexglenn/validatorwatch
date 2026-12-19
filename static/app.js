@@ -20,8 +20,6 @@ function dashboard() {
     requestId: 0,
     ignoredIP: "",
     celebration: "",
-    seenEvents: new Set(),
-    celebrationTimer: null,
 
     setIgnore(id) {
       this.ignoredIP = id || "";
@@ -36,20 +34,6 @@ function dashboard() {
     },
     sampleWindow(days) {
       return days < 1 ? (days * 24).toFixed(1) + " hours" : days?.toFixed(1) + " days";
-    },
-    attestationRule(metrics) {
-      // Explain the live alert limits only after a logged submission.
-      const last = metrics?.last_attestation;
-      const {yellow_at, red_at} = metrics?.attestation || {};
-      if (![last, yellow_at, red_at].every(Number.isFinite) || yellow_at <= last || red_at <= yellow_at) return "";
-      const duration = deadline => {
-        const seconds = Math.ceil(deadline - last);
-        const m = Math.floor(seconds / 60), s = seconds % 60;
-        return [m && m + (m === 1 ? " minute" : " minutes"),
-                s && s + (s === 1 ? " second" : " seconds")].filter(Boolean).join(" ");
-      };
-      return "If no new attestation is logged, the timer turns yellow after " +
-        duration(yellow_at) + " and red after " + duration(red_at) + ".";
     },
     attestationAge(at) {
       if (!Number.isFinite(at)) return "None observed";
@@ -91,29 +75,12 @@ function dashboard() {
       return labels[event.kind] + event.index;
     },
     celebrate() {
+      // Follow the latest observed duty state. No estimated duration or countdown.
+      const clients = this.clients();
       const notices = [];
-      for (const client of this.clients()) {
-        const m = client.prysm || {};
-        for (const kind of ["chosen", "committee"]) {
-          const event = client.activity?.last?.[kind];
-          if (!event || Date.now()/1000 - event.at > 120) continue;
-          if (kind === "chosen" && m.epoch !== event.index) continue;
-          if (kind === "committee" && !client.activity?.sync) continue;
-          const key = "vw-" + client.id + "-" + kind;
-          const id = String(event.index);
-          if (this.seenEvents.has(key + id)) continue;
-          this.seenEvents.add(key + id);
-          try {
-            if (localStorage.getItem(key) === id) continue;
-            localStorage.setItem(key, id);
-          } catch {}
-          notices.push(kind === "chosen" ? "Selected to propose a block!" : "Sync committee duty detected!");
-        }
-      }
-      if (!notices.length) return;
-      this.celebration = notices.join(" · ");
-      clearTimeout(this.celebrationTimer);
-      this.celebrationTimer = setTimeout(() => { this.celebration = ""; }, 8500);
+      if (clients.some(c => c.prysm?.selected)) notices.push("Block proposer selected!");
+      if (clients.some(c => c.activity?.sync > 0)) notices.push("Sync committee duty active!");
+      this.celebration = notices.join("  ★  ");
     },
     startRole: "",
     startMessage: "",
@@ -235,6 +202,7 @@ function dashboard() {
       this.hidden = !this.hidden;
       this.preference("private", this.hidden);
       // Remove the old snapshot immediately, even if the next poll fails.
+      this.celebration = "";
       this.data = null;
       this.loading = false;
       this.refresh();
@@ -308,6 +276,7 @@ function dashboard() {
         document.title = "ValidatorWatch · " + (title || "Status");
       } catch (err) {
         if (id !== this.requestId) return;
+        this.celebration = "";
         this.error = err && err.name === "AbortError"
           ? "The status request timed out. Showing the last reading."
           : "Could not refresh. Showing the last reading.";

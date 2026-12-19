@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from app import __version__, reboot, lan
 from app.collectors import activity, recipients
 from app.collectors.chain import collect_chain
-from app.collectors.containers import collect_containers
+from app.collectors.containers import collect_containers, display_logs
 from app.collectors.host import collect_host
 from app.collectors.network import collect_network
 from app.config import get_settings, validate_bind
@@ -101,10 +101,28 @@ async def _snapshot() -> dict:
         chain = {}
     await recipients.enrich(containers, network, chain)
     await asyncio.to_thread(activity.collect, host, containers)
-    # Parse logs locally only. Any client can emit identifiers or addresses.
     for card in containers["containers"]:
-        card.pop("logs", None)
-        card.pop("log_note", None)
+        metrics = card.get("prysm", {})
+        if metrics:
+            # Never mutate the collector cache or serialize internal tuple keys.
+            card["prysm"] = {k:v for k,v in metrics.items() if not k.startswith("_")}
+            epoch = metrics.get("epoch")
+            slots = metrics.get("proposal_slots", [])
+            beacon = chain.get("beacon") or {}
+            head = beacon.get("head_slot") if beacon.get("synced") else None
+            outcomes = metrics.get("proposals", {})
+            if slots:
+                selected = any(slot not in outcomes and (head is None or head <= slot) for slot in slots)
+            else:
+                assigned = metrics.get("schedules", {}).get(epoch, 0)
+                finished = sum(slot // 32 == epoch for slot in outcomes)
+                selected = assigned > finished and (head is None or head // 32 <= epoch)
+            card["prysm"]["selected"] = selected
+        if card.get("role") == "validator":
+            card.pop("logs", None)
+            card.pop("log_note", None)
+        else:
+            card["logs"] = display_logs(card.get("logs", []))
     return {
         "reboot_enabled": reboot.installed(),
         "start_targets": reboot.start_targets(),
@@ -162,7 +180,7 @@ def redacted(snapshot: dict) -> dict:
     network["ddns"] = {"configured": False}
     containers["error"] = None
     for card in containers["containers"]:
-        card.update(name="Hidden", image=None, detail=None)
+        card.update(name=None, image=None, detail=None)
         card.pop("logs", None)
         card.pop("log_note", None)
         # Allowlist metrics so new reward or account fields stay private.
@@ -170,9 +188,11 @@ def redacted(snapshot: dict) -> dict:
             metrics = card["prysm"]
             card["prysm"] = {k: metrics[k] for k in (
                 "epoch", "epochs", "votes", "vote_levels", "last_inclusion",
-                "last_attestation", "apy", "sample_epochs") if k in metrics}
-            card["prysm"]["attestation"] = {"level": metrics.get("attestation", {}).get("level")}
+                "last_attestation", "apy", "sample_epochs", "selected") if k in metrics}
+            card["prysm"]["attestation"] = {k:v for k,v in metrics.get("attestation", {}).items()
+                                               if k in ("level", "reason")}
         activity = card.get("activity", {})
+        activity.pop("first_submission", None)
         activity.pop("duties", None)
         for row in activity.get("history", []):
             row.pop("duties", None)

@@ -76,18 +76,26 @@ def update(db, host, containers, now):
             continue
         metrics = card.get("prysm", {})
         client = card["id"]
-        def record(kind, idx, value, total=0):
+        def record(kind, idx, value, total=0, stamp=None):
             db.execute("""INSERT INTO observations VALUES(?,?,?,?,?,?)
                           ON CONFLICT(client,kind,idx) DO UPDATE SET value=excluded.value,
-                          total=excluded.total WHERE value!=excluded.value OR total!=excluded.total""",
-                       (client, kind, idx, value, total, now))
+                          total=excluded.total, seen=min(seen,excluded.seen)
+                          WHERE value!=excluded.value OR total!=excluded.total OR seen>excluded.seen""",
+                       (client, kind, idx, value, total, int(stamp or now)))
+
+        first = metrics.get("_first") or metrics.get("last_attestation")
+        if first:
+            record("first_submission", 0, 1, stamp=first)
+        for (kind, idx), (value, stamp) in metrics.get("_events", {}).items():
+            record(kind, idx, value, stamp=stamp)
+        times = metrics.get("_event_times", {})
 
         for epoch, (missed, count) in metrics.get("misses", {}).items():
-            record("votes", epoch, missed, count)
+            record("votes", epoch, missed, count, metrics.get("_vote_times", {}).get(epoch))
         for epoch, count in metrics.get("schedules", {}).items():
-            record("chosen", epoch, count)
+            record("chosen", epoch, count, stamp=times.get(("chosen",epoch)))
         for slot, outcome in metrics.get("proposals", {}).items():
-            record(outcome, slot, 1)
+            record(outcome, slot, 1, stamp=times.get((outcome,slot)))
         sync = metrics.get("accounts", {}).get("sync")
         if sync and metrics.get("epoch") is not None:
             # One membership spans many epochs. Do not celebrate every refresh.
@@ -99,11 +107,18 @@ def update(db, host, containers, now):
         events = db.execute("""SELECT kind,idx,value,seen FROM observations WHERE client=?
                                AND kind IN ('chosen','submitted','failed','committee')
                                ORDER BY seen DESC,idx DESC""", (client,)).fetchall()
+        first_seen = db.execute("SELECT min(seen) FROM observations WHERE client=? AND kind='first_submission'",
+                                (client,)).fetchone()[0]
+        windows = {"month": {}, "year": {}}
         last = {}
         totals = {}
         recent = []
         periods = 0
         for kind, idx, value, seen in events:
+            for key, days in (("month", 30), ("year", 365)):
+                if now - days * DAY <= seen <= now:
+                    bucket = windows[key]
+                    bucket[kind] = bucket.get(kind, 0) + int(value)
             periods += int(kind == "committee")
             event = dict(kind=kind, index=idx, count=int(value), at=seen)
             last.setdefault(kind, event)
@@ -113,7 +128,7 @@ def update(db, host, containers, now):
         card["activity"] = dict(
             samples=len(rows), missed=int(sum(x[1] for x in rows)), duties=int(sum(x[2] for x in rows)),
             history=[dict(epoch=i, missed=int(v), duties=int(t)) for i, v, t in rows if v][:12],
-            totals=totals, last=last, recent=recent, sync=sync, committee_periods=periods)
+            **windows, first_submission=first_seen, totals=totals, last=last, recent=recent, sync=sync, committee_periods=periods)
 
 
 def collect(host, containers):

@@ -219,12 +219,11 @@ def build_summary(host: dict, containers: dict, network: dict, chain: dict) -> d
         metrics = card.get("prysm", {})
         timing = metrics.get("attestation", {})
         if card.get("running") and timing.get("level") in (WARN, CRIT):
-            reason = "attestation overdue" if timing["level"] == WARN else "prolonged attestation gap"
+            reason = timing.get("reason", "Missed attestations")
             message = f"{card.get('title') or 'Validator'}: {reason}. Check validator logs and sync."
             alerts.append(message)
             attestation_alerts[message] = timing["level"]
-            # Silence can also mean log delivery failed. It does not prove Down.
-            levels.append(WARN)
+            levels.append(timing["level"])
         levels.append(card.get("level") or UNKNOWN)
         if card.get("level") == CRIT:
             title = card.get("title") or card.get("name") or "Container"
