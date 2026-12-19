@@ -11,7 +11,7 @@ def main() -> int:
     host = os.environ.get("BIND_ADDRESS", "0.0.0.0").strip() or "0.0.0.0"
     if host in {"0.0.0.0", "::"}:
         host = "127.0.0.1"
-    port = os.environ.get("PORT", "8080").strip() or "8080"
+    port = os.environ.get("PORT", "8090").strip() or "8090"
     url = f"http://{host}:{port}/api/health"
     try:
         with urllib.request.urlopen(url, timeout=2) as response:

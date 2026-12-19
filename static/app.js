@@ -12,7 +12,15 @@ function dashboard() {
     charts: {},
     timer: null,
 
+    hidden: false,
+    light: false,
+    requestId: 0,
+
     start() {
+      try {
+        this.hidden = localStorage.getItem("vw-private") === "1";
+        this.light = localStorage.getItem("vw-light") === "1";
+      } catch { /* Private browsing can disable storage. */ }
       this.refresh();
       this.timer = setInterval(() => {
         if (this.loading) return;
@@ -24,16 +32,45 @@ function dashboard() {
       });
     },
 
+    preference(key, on) {
+      try { localStorage.setItem("vw-" + key, on ? "1" : "0"); } catch {}
+    },
+
+    togglePrivacy() {
+      this.hidden = !this.hidden;
+      this.preference("private", this.hidden);
+      // Remove the old snapshot immediately, even if the next poll fails.
+      this.data = null;
+      this.loading = false;
+      this.refresh();
+    },
+
+    fleet() { return this.data?.containers?.fleet || {}; },
+    clients() { return this.containerCards().filter(c => c.role === "validator"); },
+    countLevel() {
+      const {count, expected} = this.fleet();
+      if (count == null) return "unknown";
+      return count === 0 || count < expected ? "warn" : "ok";
+    },
+    voteLevel(n) { return n == null ? "unknown" : n <= 90 ? "warn" : "ok"; },
+    amount(n, unit) {
+      if (!Number.isFinite(n)) return "—";
+      return n.toLocaleString(undefined, {maximumFractionDigits: unit === "%" ? 2 : 4}) + unit;
+    },
+
     async refresh() {
       if (this.loading) return;
+      const id = ++this.requestId;
       this.loading = true;
       this.countdown = this.refreshSeconds;
       const ctrl = new AbortController();
       const killer = setTimeout(() => ctrl.abort(), 12000);
       try {
-        const res = await fetch("/api/status", { signal: ctrl.signal, cache: "no-store" });
+        const res = await fetch(this.hidden ? "/api/status?private=true" : "/api/status", { signal: ctrl.signal, cache: "no-store" });
         if (!res.ok) throw new Error("HTTP " + res.status);
-        this.data = await res.json();
+        const snapshot = await res.json();
+        if (id !== this.requestId) return;
+        this.data = snapshot;
         this.error = "";
         this.updatedAt = Date.now();
         this.refreshSeconds = this.data.refresh_seconds || 10;
@@ -42,12 +79,14 @@ function dashboard() {
         const title = this.data.summary && this.data.summary.title;
         document.title = "ValidatorWatch · " + (title || "Status");
       } catch (err) {
+        if (id !== this.requestId) return;
         this.error = err && err.name === "AbortError"
           ? "The status request timed out. Showing the last reading."
           : "Could not refresh. Showing the last reading.";
         if (!this.data) this.error = "Could not reach /api/status on this machine.";
       } finally {
         clearTimeout(killer);
+        if (id !== this.requestId) return;
         this.loading = false;
       }
     },
@@ -73,6 +112,7 @@ function dashboard() {
     },
 
     subtitle() {
+      if (this.hidden) return "Privacy mode";
       const host = this.host();
       if (!this.data) return "Local validator host";
       const lan = (host.lan || []).map((item) => item.address).slice(0, 2).join(" · ");
@@ -82,7 +122,7 @@ function dashboard() {
     clockLine() {
       if (!this.updatedAt) return "Waiting for the first reading";
       const stamp = new Date(this.updatedAt).toLocaleTimeString();
-      return stamp + " · next " + Math.max(0, this.countdown) + "s";
+      return stamp + " local · " + new Date(this.updatedAt).toISOString().slice(11,19) + " UTC · next " + Math.max(0, this.countdown) + "s";
     },
 
     pct(value) {
@@ -137,6 +177,7 @@ function dashboard() {
     },
 
     wanLine() {
+      if (this.hidden) return "Address and history hidden";
       const wan = this.wan();
       if (!wan.ip) return wan.error || "Lookup has not succeeded yet";
       const via = wan.source ? "via " + wan.source : "public address";

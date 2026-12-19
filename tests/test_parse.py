@@ -155,10 +155,10 @@ def test_settings_defaults_and_validator_list(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     settings = get_settings()
     assert settings.bind_address == "0.0.0.0"
-    assert settings.port == 8080
+    assert settings.port == 8090
     assert settings.container_mevboost == "mev-boost"
     assert settings.geth_rpc == "http://127.0.0.1:8545"
-    assert settings.beacon_api == "http://127.0.0.1:5052"
+    assert settings.beacon_api == "http://127.0.0.1:3500"
     assert settings.mev_boost_url == "http://127.0.0.1:18550"
     assert settings.ddns_hostname == ""
     assert settings.wan_state_path == "/data/wan.json"

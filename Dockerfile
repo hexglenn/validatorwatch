@@ -13,7 +13,7 @@ RUN pip install -r requirements.txt
 COPY app ./app
 COPY static ./static
 
-EXPOSE 8080
+EXPOSE 8090
 
 # The engine socket on a validator host is usually root:docker mode 660.
 # Root in this container can read it. The HTTP server listens on 0.0.0.0

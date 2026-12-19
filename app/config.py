@@ -118,14 +118,14 @@ class Settings:
 def get_settings() -> Settings:
     return Settings(
         bind_address=env_str("BIND_ADDRESS", "0.0.0.0"),
-        port=env_int("PORT", 8080, 1, 65535),
+        port=env_int("PORT", 8090, 1, 65535),
         container_geth=env_str("CONTAINER_GETH", "geth"),
         container_beacon=env_str("CONTAINER_BEACON", "beacon"),
         container_validator=env_str("CONTAINER_VALIDATOR", "validator"),
         container_mevboost=env_str("CONTAINER_MEVBOOST", "mev-boost"),
         geth_rpc=env_str("GETH_RPC", "http://127.0.0.1:8545"),
         geth_ipc=env_str("GETH_IPC", ""),
-        beacon_api=env_str("BEACON_API", "http://127.0.0.1:5052"),
+        beacon_api=env_str("BEACON_API", "http://127.0.0.1:3500"),
         mev_boost_url=env_str("MEV_BOOST_URL", "http://127.0.0.1:18550"),
         data_dir=env_str("DATA_DIR", ""),
         http_timeout=env_float("HTTP_TIMEOUT", 4.0, 0.5, 20.0),

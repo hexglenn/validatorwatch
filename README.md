@@ -9,10 +9,10 @@ ValidatorWatch is a status page for one PulseChain validator machine. It shows w
 On the validator machine:
 
 ```bash
-git clone https://github.com/DavidFeder/validatorwatch ~/validatorwatch && ~/validatorwatch/install.sh
+git clone --branch dashboard-updates https://github.com/hexglenn/validatorwatch ~/validatorwatch && bash ~/validatorwatch/install.sh
 ```
 
-That clones into `~/validatorwatch`, writes a default `.env` if you do not have one, and starts the dashboard. Running it again is safe: it updates the checkout, keeps your `.env`, and rebuilds. It does not start a No-IP updater.
+That clones into `~/validatorwatch`, writes a default `.env` if you do not have one, and starts the dashboard. Running it again is safe: it updates the checkout, migrates legacy defaults and keeps custom values, and rebuilds. It does not start a No-IP updater.
 
 `install.sh` clones from GitHub unless you set `VALIDATORWATCH_REPO`:
 
@@ -23,14 +23,14 @@ VALIDATORWATCH_REPO='https://example.com/validatorwatch.git' ./install.sh
 To put the files somewhere else, clone that path and run the script that lands there:
 
 ```bash
-git clone https://github.com/DavidFeder/validatorwatch /opt/validatorwatch && /opt/validatorwatch/install.sh
+git clone --branch dashboard-updates https://github.com/hexglenn/validatorwatch /opt/validatorwatch && bash /opt/validatorwatch/install.sh
 ```
 
 ## Open the dashboard
 
-On the validator machine, open `http://127.0.0.1:8080`.
+On the validator machine, open `http://127.0.0.1:8090`.
 
-From another computer on your network, open `http://<that-machine-ip>:8080`. The install script prints the address when it finishes.
+From another computer on your network, open `http://<that-machine-ip>:8090`. The install script prints the address when it finishes.
 
 There is no login. Do not forward this port to the internet. If another machine on your LAN cannot connect, allow the port from your own subnet only. The [technical notes](docs/TECHNICAL.md) have a ufw example.
 
@@ -44,21 +44,36 @@ CONTAINER_BEACON=beacon
 CONTAINER_VALIDATOR=validator
 CONTAINER_MEVBOOST=mev-boost
 BIND_ADDRESS=0.0.0.0
-PORT=8080
+PORT=8090
 GETH_P2P_PORT=30303
 BEACON_P2P_PORT=12000,13000
+BEACON_API=http://127.0.0.1:3500
 ```
 
-Change the `CONTAINER_*` lines if `docker ps` shows different names. `PORT` is the dashboard. If something else is already on 8080, pick another port, such as `8090`. `GETH_P2P_PORT` and `BEACON_P2P_PORT` are the peer ports you forward; the page names them on the chain cards. Use `12000,13000` when the beacon listens on both.
+Change the `CONTAINER_*` lines if `docker ps` shows different names. `PORT` is the dashboard. If something else is already on 8090, pick another port, such as `8091`. `GETH_P2P_PORT` and `BEACON_P2P_PORT` are the peer ports you forward; the page names them on the chain cards. Use `12000,13000` when the beacon listens on both.
 
 After you edit `.env`, run the update command below. Every other setting, including beacon and geth URLs, is listed in `.env.example` and in the [technical notes](docs/TECHNICAL.md).
+
+## Validator activity
+
+Use **Light** or **Dark** to switch themes. **Hide info** requests a redacted snapshot without the hostname, LAN addresses, public IP history, DDNS, container logs or disk paths. Both preferences persist in this browser. Hide the browser address bar separately when sharing your screen. Anyone who can reach the dashboard can still request the regular API.
+
+The scheduled count comes from Prysm’s latest epoch schedule. Set `EXPECTED_VALIDATORS` in `.env` to the total you expect on this machine to enable a ratio and shortfall warning. Leave it empty to see just the observed count. Assigned duties alone cannot confirm each signature or identify every pending deposit.
+
+Cumulative inclusion, source, target and head rates at or below 90% trigger warnings. The consensus balance and estimates depend on complete logs. A dash means unavailable. See [calculation details](docs/TECHNICAL.md#pulsechain-readings) before interpreting estimates. Ubuntu update counts come from the host cache. Check its age before planning maintenance.
+
+## Optional MEV-Boost
+
+After starting the dashboard, the installer checks Docker names, images and ports, the local executable, systemd units, the installation directory, TCP 18550 and the local builder status endpoint. Custom setups can evade these checks. Press Enter to skip. Noninteractive runs skip installation.
+
+Choosing yes downloads [Vouchrun’s PulseChain Compose file and example configuration](https://github.com/Vouchrun/mev-boost/tree/pulse/ops) to `~/mev-boost` and starts that separate service. Review the relay and bid settings before opting in. Check `docker logs --tail 30 mev-boost` and verify the beacon and validator builder settings separately. This installer leaves both clients untouched.
 
 ## Update and stop
 
 Update (pull, rebuild, and start):
 
 ```bash
-~/validatorwatch/install.sh
+bash ~/validatorwatch/install.sh
 ```
 
 Follow the logs:

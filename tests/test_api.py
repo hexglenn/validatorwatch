@@ -106,3 +106,13 @@ def test_live_host_reading_does_not_raise():
     assert host["memory"]["total"] > 0
     assert host["disks"]
     assert host["uptime_seconds"] >= 0
+
+
+def test_private_snapshot(monkeypatch):
+    _install(monkeypatch)
+    client = TestClient(app)
+    hidden = client.get("/api/status?private=true")
+    assert hidden.status_code == 200
+    for sensitive in ("203.0.113.10", "validator-test", "192.168.1.10", "/host/home"):
+        assert sensitive not in hidden.text
+    assert "203.0.113.10" in client.get("/api/status").text

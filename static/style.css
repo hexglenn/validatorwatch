@@ -269,3 +269,39 @@ h1 {
     border-top: 1px solid rgba(255, 255, 255, 0.06);
   }
 }
+
+.tools, .tools button, .reading { display: flex; align-items: center; gap: .55rem; }
+.tools button {
+  padding: .5rem .8rem;
+  border-radius: 2rem;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font-size: .85rem;
+}
+.tools button:hover, .tools button[aria-pressed=true] { border-color: var(--pulse); color: var(--pulse); }
+.reading {
+  justify-content: space-between;
+  margin-top: .6rem;
+  padding-top: .55rem;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: .93rem;
+  font-variant-numeric: tabular-nums;
+}
+.reading strong { text-align: right; overflow-wrap: anywhere; }
+body.light {
+  color-scheme: light;
+  --bg: #edf4fa; --panel: #fff; --text: #14263b;
+  --muted: #405671; --faint: #526681; --line: #ceddeb;
+  --ok: #047454; --warn: #975300; --crit: #b41e40;
+  --pulse: #00659e; --unknown: #546881;
+}
+.light :is(.banner,.card,.strip) {
+  background: var(--panel);
+  box-shadow: 0 6px 22px #19354e0c;
+}
+.light .logs { background: #f0f5fa; }
+.light .name, .light .log { color: var(--text); }
+.light .log-error, .light .chip { color: var(--crit); }
+.light .log-warn, .light .note { color: var(--warn); }

@@ -196,6 +196,13 @@ def build_summary(host: dict, containers: dict, network: dict, chain: dict) -> d
     if host.get("error"):
         notes.append(str(host["error"]))
 
+    if host.get("maintenance", {}).get("reboot"):
+        alerts.append("Ubuntu recommends a reboot")
+        levels.append(WARN)
+    for warning in containers.get("fleet", {}).get("alerts", []):
+        alerts.append(warning)
+        levels.append(WARN)
+
     for card in containers.get("containers") or []:
         levels.append(card.get("level") or UNKNOWN)
         if card.get("level") == CRIT:

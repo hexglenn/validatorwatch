@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 
 from app.config import Settings, get_settings
 from app.health import UNKNOWN, container_level
+from app.collectors import prysm
 from app.text import format_bytes, format_uptime, parse_docker_time, role_title, short_error
 
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
@@ -181,7 +182,7 @@ def collect_containers(settings: Settings | None = None) -> dict:
     workers = max(1, min(4, len(specs) or 1))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         cards = list(pool.map(lambda spec: _inspect(client, spec, settings.log_lines, NotFound), specs))
-    return {"available": True, "error": None, "containers": cards}
+    return {"available": True, "error": None, "containers": cards, "fleet": prysm.fleet(cards)}
 
 
 def _unavailable(specs: list[dict], error: str) -> dict:
@@ -239,7 +240,11 @@ def _inspect(client, spec: dict, log_lines: int, not_found: type[BaseException])
     except not_found:
         card = _blank(spec, "missing", f"No container named {name}")
         card["status_label"] = "missing"
-        card["level"] = container_level("missing")
+        # MEV-Boost is optional. An installed sidecar that exits still alerts.
+        if spec["role"] == "mevboost":
+            card.update(level=UNKNOWN, status_label="optional", detail="No local MEV container")
+        else:
+            card["level"] = container_level("missing")
         return card
     except Exception as exc:  # noqa: BLE001
         card = _blank(spec, "unknown", short_error(exc))
@@ -324,6 +329,8 @@ def _describe(container, spec: dict, log_lines: int) -> dict:
         "oom_killed": oom,
         "error_lines": error_lines,
         "warn_lines": warn_lines,
+        **({"prysm": prysm.collect(container, started)}
+           if spec["role"] == "validator" and status == "running" else {}),
         "logs": logs,
         "log_note": log_note,
         "detail": detail,

@@ -6,7 +6,7 @@ ValidatorWatch is a single-container status page for one PulseChain validator PC
 
 It watches the host it runs on. It does not scrape a fleet and it does not restart anything.
 
-The page listens on every interface, port 8080. On the validator machine that is `http://127.0.0.1:8080`. From another machine on the LAN, use that host's address and the same port. It shows:
+The page listens on every interface, port 8090. On the validator machine that is `http://127.0.0.1:8090`. From another machine on the LAN, use that host's address and the same port. It shows:
 
 - A color banner: green healthy, yellow warning, red down. Gray means that check could not be measured.
 - Host CPU, memory, disk free (the chain-data volume when it can be found), load, uptime, and network throughput. CPU and memory keep a short sparkline.
@@ -24,7 +24,7 @@ The usual install is the one-liner in the [README](../README.md). If you already
 docker compose down && docker compose up -d --build
 ```
 
-Open `http://127.0.0.1:8080` on this host, or `http://<validator-ip>:8080` from another machine on the LAN. After a code or bind change, use that same `down` and `up --build` pair so the new process replaces the old one.
+Open `http://127.0.0.1:8090` on this host, or `http://<validator-ip>:8090` from another machine on the LAN. After a code or bind change, use that same `down` and `up --build` pair so the new process replaces the old one.
 
 The same container without compose:
 
@@ -37,7 +37,7 @@ docker run -d --name validatorwatch --restart unless-stopped \
   -e HOST_ROOT=/host \
   -e HOST_PROC=/host/proc \
   -e BIND_ADDRESS=0.0.0.0 \
-  -e PORT=8080 \
+  -e PORT=8090 \
   validatorwatch:local
 ```
 
@@ -46,8 +46,8 @@ Stop it with `docker rm -f validatorwatch` or `docker compose down`.
 Check the API from this host or from the LAN address:
 
 ```bash
-curl -fsS http://127.0.0.1:8080/api/health
-curl -fsS http://127.0.0.1:8080/api/status
+curl -fsS http://127.0.0.1:8090/api/health
+curl -fsS http://127.0.0.1:8090/api/status
 ```
 
 `network_mode: host` is the supported setup. The clients listen on `127.0.0.1`, and the public-IP check should be the host's address. Do not add a `ports:` key to this service while it uses host networking.
@@ -64,7 +64,7 @@ Paste a second service next to geth, beacon, validator, and mev-boost. Keep thei
     network_mode: host
     environment:
       BIND_ADDRESS: 0.0.0.0
-      PORT: "8080"
+      PORT: "8090"
       HOST_ROOT: /host
       HOST_PROC: /host/proc
       CONTAINER_GETH: geth
@@ -72,7 +72,7 @@ Paste a second service next to geth, beacon, validator, and mev-boost. Keep thei
       CONTAINER_VALIDATOR: validator
       CONTAINER_MEVBOOST: mev-boost
       GETH_RPC: http://127.0.0.1:8545
-      BEACON_API: http://127.0.0.1:5052
+      BEACON_API: http://127.0.0.1:3500
       MEV_BOOST_URL: http://127.0.0.1:18550
       DDNS_HOSTNAME: ""
       WAN_STATE_PATH: /data/wan.json
@@ -98,14 +98,14 @@ Each name gets its own card.
 
 ## Prysm Pulse hosts
 
-The defaults match a Lighthouse-style HTTP layout (`8545` and `5052`). Prysm is different:
+Defaults for PulseChain Prysm
 
 | Check | Default in this app | Typical Prysm |
 | --- | --- | --- |
-| Beacon REST | `http://127.0.0.1:5052` | `http://127.0.0.1:3500` |
+| Beacon REST | `http://127.0.0.1:3500` | `http://127.0.0.1:3500` |
 | Execution HTTP | `http://127.0.0.1:8545` | often not open; set `GETH_IPC` to the socket |
 | mev-boost | `http://127.0.0.1:18550` | `http://127.0.0.1:18550` |
-| This page | `0.0.0.0:8080` | `8080` is often beacon metrics. Use another `PORT`, such as `8090` |
+| This page | `0.0.0.0:8090` | Keep separate from beacon metrics |
 
 Example, with the host root mounted at `/host`:
 
@@ -137,10 +137,10 @@ kubectl apply -k k8s/
 
 `kubectl apply -f k8s/namespace.yaml -f k8s/deployment.yaml -f k8s/service.yaml` is the same set.
 
-The Deployment uses `hostNetwork` and `BIND_ADDRESS=0.0.0.0`, so the page is on that node's LAN address at port 8080. Do not publish the port on the WAN. Probes still call `127.0.0.1`, which answers because `0.0.0.0` includes loopback. Set `BIND_ADDRESS=127.0.0.1` if the page should stay on the node only, then reach it with an SSH tunnel:
+The Deployment uses `hostNetwork` and `BIND_ADDRESS=0.0.0.0`, so the page is on that node's LAN address at port 8090. Do not publish the port on the WAN. Probes still call `127.0.0.1`, which answers because `0.0.0.0` includes loopback. Set `BIND_ADDRESS=127.0.0.1` if the page should stay on the node only, then reach it with an SSH tunnel:
 
 ```bash
-ssh -L 8080:127.0.0.1:8080 <node>
+ssh -L 8090:127.0.0.1:8090 <node>
 ```
 
 The pod mounts the node root at `/host` so disk numbers are the node's disks. That mount can read the node's files. A narrower `hostPath` plus `DATA_DIR` is enough when you only care about one chain directory.
@@ -154,14 +154,14 @@ Copy `.env.example` to `.env` next to `docker-compose.yml`. Compose picks those 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `BIND_ADDRESS` | `0.0.0.0` | IP to listen on. Must be an address, not a hostname. `0.0.0.0` is every interface. `127.0.0.1` keeps the page on this machine. |
-| `PORT` | `8080` | HTTP port. |
+| `PORT` | `8090` | HTTP port. |
 | `CONTAINER_GETH` | `geth` | Execution container name. |
 | `CONTAINER_BEACON` | `beacon` | Beacon container name. |
 | `CONTAINER_VALIDATOR` | `validator` | Validator container name. Comma-separated for more than one. |
 | `CONTAINER_MEVBOOST` | `mev-boost` | mev-boost container name. |
 | `GETH_RPC` | `http://127.0.0.1:8545` | Execution HTTP JSON-RPC. Set `off` to skip HTTP. |
 | `GETH_IPC` | empty | Unix socket. When set, HTTP is not used. |
-| `BEACON_API` | `http://127.0.0.1:5052` | Beacon REST root. Set `off` to skip. |
+| `BEACON_API` | `http://127.0.0.1:3500` | Beacon REST root. Set `off` to skip. |
 | `GETH_P2P_PORT` | `30303` | Execution P2P port named in the port-forward hint. Comma-separate extras. |
 | `BEACON_P2P_PORT` | `12000,13000` | Consensus P2P ports named on the card and in the hint. Comma-separate to change the list. |
 | `MEV_BOOST_URL` | `http://127.0.0.1:18550` | mev-boost base URL. Status is `GET /eth/v1/builder/status`. |
@@ -251,7 +251,7 @@ Disk alerts use the host mount, not the container's own writable layer. If `/` i
 
 ## Security
 
-- The default bind is `0.0.0.0`. Any machine that can open port 8080 on this host can read metrics and container logs. Logs can contain validator pubkeys. There is no login. That is the trade-off for opening the page from other machines on the LAN.
+- The default bind is `0.0.0.0`. Any machine that can open port 8090 on this host can read metrics and container logs. Logs can contain validator pubkeys. There is no login. That is the trade-off for opening the page from other machines on the LAN.
 - Do not port-forward this to the WAN. Keep the port on the admin LAN. Set `BIND_ADDRESS=127.0.0.1` when the page should stay on this machine, and use an SSH tunnel from elsewhere.
 - There is no CORS header. A website in the same browser cannot read the API from another origin.
 - `docker.sock` is root-equivalent on the host. This process only lists, inspects, reads logs, and reads one-shot stats. It has no start, stop, or exec routes. A read-only mount is still a privileged read of the engine. If the engine rejects calls on a `:ro` socket, mount it without `:ro`. That does not make the socket safer; it only lets the API connection write its requests.
@@ -266,18 +266,18 @@ Disk alerts use the host mount, not the container's own writable layer. If `/` i
 docker compose down && docker compose up -d --build
 ```
 
-`docker ps` should show `validatorwatch`. `docker logs validatorwatch` prints `listening on 0.0.0.0:8080` unless you set another `BIND_ADDRESS`. `curl -fsS http://127.0.0.1:8080/api/health` should return JSON. A bind error usually means the port is taken.
+`docker ps` should show `validatorwatch`. `docker logs validatorwatch` prints `listening on 0.0.0.0:8090` unless you set another `BIND_ADDRESS`. `curl -fsS http://127.0.0.1:8090/api/health` should return JSON. A bind error usually means the port is taken.
 
-**Another machine gets connection refused or a timeout.** On this host, `ss -ltn | grep 8080` should show `0.0.0.0:8080`. If it shows `127.0.0.1:8080`, the running container still has the old bind: run the compose command above, and check that `.env` does not set `BIND_ADDRESS=127.0.0.1`. If the socket is `0.0.0.0:8080` and other machines still cannot connect, the host firewall is dropping the port. With ufw:
+**Another machine gets connection refused or a timeout.** On this host, `ss -ltn | grep 8090` should show `0.0.0.0:8090`. If it shows `127.0.0.1:8090`, the running container still has the old bind: run the compose command above, and check that `.env` does not set `BIND_ADDRESS=127.0.0.1`. If the socket is `0.0.0.0:8090` and other machines still cannot connect, the host firewall is dropping the port. With ufw:
 
 ```bash
-sudo ufw allow from 192.168.1.0/24 to any port 8080 proto tcp
+sudo ufw allow from 192.168.1.0/24 to any port 8090 proto tcp
 sudo ufw status
 ```
 
-Replace `192.168.1.0/24` with your own LAN subnet. Allow that subnet only. Do not use `ufw allow 8080` without a `from` address.
+Replace `192.168.1.0/24` with your own LAN subnet. Allow that subnet only. Do not use `ufw allow 8090` without a `from` address.
 
-**Port 8080 is already in use.** Prysm beacon metrics listen on `127.0.0.1:8080`. Set `PORT=8090` and open that URL.
+**Port 8090 is already in use.** Pick an available `PORT` and open that URL.
 
 **Every container card says unknown.** The socket is missing or not readable. The note under the banner says which. The process needs to be root or in the host's `docker` group. On k3s without Docker, this is expected until you remove the socket mount.
 
@@ -285,7 +285,7 @@ Replace `192.168.1.0/24` with your own LAN subnet. Allow that subnet only. Do no
 
 **Execution or beacon says connection refused.** The URL is wrong for this client, or the client binds another interface. Prysm REST is port `3500`. Some execution clients have no HTTP `8545`; set `GETH_IPC` or mount the host root so the IPC socket can be found. Unknown here is a closed port, not a stopped container. Use the container card for that.
 
-**Beacon looks unknown while the container is running.** `BEACON_API` is still the Lighthouse default `5052`. Point it at `http://127.0.0.1:3500`.
+**Beacon looks unknown while the container is running.** `BEACON_API` may be misconfigured. Point it at `http://127.0.0.1:3500`.
 
 **Public IP is unknown but the internet pills are green.** The outbound TCP checks passed and the IP services did not. The card keeps the last good address for 10 minutes and marks it "last known". Internet status does not depend on ipify.
 
@@ -299,7 +299,7 @@ Replace `192.168.1.0/24` with your own LAN subnet. Allow that subnet only. Do no
 
 **The Service has no endpoints that answer.** The pod is not ready, or `BIND_ADDRESS` was set back to `127.0.0.1`. Loopback does not accept traffic that arrives on the node address. Set `BIND_ADDRESS=0.0.0.0` and restart the pod.
 
-**Styles or charts never appear.** They are served from `/static/vendor/` by this app, not from a CDN at view time. Hard-refresh. `curl -I http://127.0.0.1:8080/static/app.js` should be HTTP 200.
+**Styles or charts never appear.** They are served from `/static/vendor/` by this app, not from a CDN at view time. Hard-refresh. `curl -I http://127.0.0.1:8090/static/app.js` should be HTTP 200.
 
 ## Development
 
@@ -318,12 +318,22 @@ Frontend libraries (Alpine.js 3.14.9, Chart.js 4.4.9, Tailwind CSS browser runti
 
 ## Repository
 
-GitHub repo [DavidFeder/validatorwatch](https://github.com/DavidFeder/validatorwatch). The install command in the [README](../README.md) uses that URL.
+GitHub repo [hexglenn/validatorwatch](https://github.com/hexglenn/validatorwatch). The install command in the [README](../README.md) uses that URL.
 
-`install.sh` clones `https://github.com/DavidFeder/validatorwatch` unless `VALIDATORWATCH_REPO` is set:
+`install.sh` clones `https://github.com/hexglenn/validatorwatch` unless `VALIDATORWATCH_REPO` is set:
 
 ```bash
 VALIDATORWATCH_REPO='https://example.com/validatorwatch.git' ./install.sh
 ```
 
 Use `VALIDATORWATCH_REPO` if you keep a different clone URL. Keep real host addresses out of committed files. The license is MIT (`LICENSE`).
+
+## PulseChain readings
+
+The collector reads up to 20,000 Docker log lines per running validator client once per minute, limited to three mainnet epochs and the current container run. The shorter log panel is independent. Use separate key sets on each client. A missing schedule yields an unknown machine count. A stopped client contributes zero. Configure the optional machine-wide total with `EXPECTED_VALIDATORS`. The installer replaces the old default port and beacon URL while preserving custom values.
+
+[PulseChain parameters](https://gitlab.com/pulsechaincom/prysm-pulse/-/blob/master/config/params/mainnet_pulsechain_config.go) use 10 seconds per slot and inherit [32 slots per epoch](https://gitlab.com/pulsechaincom/prysm-pulse/-/blob/master/config/params/mainnet_config.go). That gives 270 epochs per day. The [Prysm source](https://gitlab.com/pulsechaincom/prysm-pulse/-/blob/master/validator/client/metrics.go) reports cumulative vote percentages and elapsed epochs in `Vote summary since launch`. Rates reset on client restart.
+
+For a complete batch with one distinct logged key per scheduled attester, sum newBalance for the latest consensus balance in PLS. Daily change is the sum of oldBalance minus startBalance divided by elapsed days. This matches the pre-transition balances Prysm uses for its cumulative change. For fractional change r over d days, APR is r × 365/d and hypothetical compounded APY is (1+r)^(365/d) − 1. Both display as percentages. When key rows are incomplete, only smaller schedules can fall back to pctChangeCombinedBalance. The client sums into uint64, which can overflow at 577 full-size stakes. Short samples, changing keys, deposits and withdrawals can distort these estimates. Execution tips and MEV are excluded.
+
+Ubuntu reports pending packages via `/var/lib/update-notifier/updates-available` and reboot requests via `/run/reboot-required` under the host mount. Missing or unrecognized English update counts display as unavailable. ValidatorWatch never runs apt or reboots the host. Cache age measures file modification time.

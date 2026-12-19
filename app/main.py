@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -82,14 +83,38 @@ async def _snapshot() -> dict:
 
 
 @app.get("/api/status")
-async def status() -> dict:
+async def status(private: bool = False) -> dict:
     # Overlapping browsers share one collection. The next poll starts fresh.
     global _status_task
     async with _status_guard:
         if _status_task is None or _status_task.done():
             _status_task = asyncio.create_task(_snapshot())
         task = _status_task
-    return await task
+    snapshot = await task
+    return redacted(snapshot) if private else snapshot
+
+
+def redacted(snapshot: dict) -> dict:
+    """Build a separate response so simultaneous ordinary viewers stay unaffected."""
+    safe = deepcopy(snapshot)
+    host, containers, network, chain = (safe[k] for k in ("host", "containers", "network", "chain"))
+    host.update(hostname=None, lan=[], error=None)
+    for i, disk in enumerate(host.get("disks", [])):
+        disk.update(path=f"Disk {i+1}", label="Disk", note=None)
+    network["wan"] = {}
+    network["ddns"] = {"configured": False}
+    containers["error"] = None
+    for card in containers["containers"]:
+        card.update(name="Hidden", image=None, logs=[], log_note="Logs hidden", detail=None)
+    for part in chain.values():
+        if isinstance(part, dict):
+            if part.get("error") or part.get("reachable") is False:
+                part["summary"] = "Disabled" if part.get("configured") is False else "Details hidden"
+            for key in ("url", "endpoint", "error", "detail"):
+                part.pop(key, None)
+    # Original notes/headlines can contain both the previous and current WAN IP.
+    safe["summary"] = build_summary(host, containers, network, chain)
+    return safe
 
 
 @app.get("/")

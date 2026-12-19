@@ -8,6 +8,8 @@ tiny writable layer as the chain disk.
 from __future__ import annotations
 
 import os
+import re
+from pathlib import Path
 import socket
 import threading
 import time
@@ -33,7 +35,7 @@ _MOUNT_SKIP = ("/proc", "/sys", "/dev", "/run", "docker", "overlay", "kubelet")
 def collect_host(settings: Settings | None = None) -> dict:
     settings = settings or get_settings()
     with _LOCK:
-        previous = psutil.PROCFS_PATH
+        previous = getattr(psutil, "PROCFS_PATH", "/proc")
         psutil.PROCFS_PATH = host_proc()
         try:
             return _collect(settings)
@@ -61,6 +63,7 @@ def _empty(error: str | None) -> dict:
 
 def _collect(settings: Settings) -> dict:
     body = _empty(None)
+    body["maintenance"] = maintenance(Path(host_root() or "/"))
     body["hostname"] = _hostname()
     body["lan"] = _lan()
     try:
@@ -161,7 +164,7 @@ def _load(proc: str, cpu_count: int) -> dict:
     if not parsed:
         try:
             m1, m5, m15 = os.getloadavg()
-        except OSError:
+        except (AttributeError, OSError):
             pass
     return {
         "m1": None if m1 is None else round(m1, 2),
@@ -294,3 +297,21 @@ def _chain_dir(settings: Settings, root: str) -> str | None:
         return None
     found.sort(key=lambda path: (0 if "blockchain" in path else 1, len(path)))
     return found[0]
+
+
+def maintenance(root: Path) -> dict:
+    """Read Ubuntu's cached update-notifier output, never execute host programs."""
+    data = {"updates": None, "reboot": None, "age_hours": None}
+    try:
+        run = root / "run"
+        if run.is_dir():
+            data["reboot"] = (run / "reboot-required").exists()
+        cache = root / "var/lib/update-notifier/updates-available"
+        text = cache.read_text(errors="replace")[:8192]
+        match = re.search(r"(?im)^\s*(\d+) (?:updates? can be applied immediately|packages? can be updated)", text)
+        if match:
+            data["updates"] = int(match[1])
+            data["age_hours"] = max(0, int((time.time() - cache.stat().st_mtime) / 3600))
+    except OSError:
+        pass
+    return data

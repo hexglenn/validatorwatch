@@ -24,13 +24,23 @@
   </script>
   <script src="/static/vendor/chart.umd.min.js"></script>
 </head>
-<body class="page min-h-screen bg-ink text-white" x-data="dashboard()" x-init="start()">
+<body class="page min-h-screen bg-ink text-white" x-data="dashboard()" x-init="start()" :class="{light: light}">
   <main class="wrap">
     <header class="banner" :data-level="level()" aria-live="polite">
       <div class="brand">
         <p class="kicker">PulseChain</p>
         <h1>ValidatorWatch</h1>
         <p class="sub" x-text="subtitle()"></p>
+      </div>
+      <div class="tools">
+        <button type="button" @click="togglePrivacy()" :aria-pressed="hidden" title="Toggle privacy mode">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="M2 12Q12 -2 22 12Q12 26 2 12Z"/><circle cx="12" cy="12" r="3"/>
+            <path x-show="hidden" d="M3 3L21 21"/>
+          </svg>
+          <span x-text="hidden ? 'Show info' : 'Hide info'"></span>
+        </button>
+        <button type="button" @click="light = !light; preference('light',light)" x-text="light ? '☾ Dark' : '☀ Light'"></button>
       </div>
       <div class="banner-status">
         <p class="eyebrow">System</p>
@@ -54,6 +64,45 @@
     <p class="empty" x-show="!data && !error">Reading the host…</p>
 
     <section x-show="data" x-cloak>
+      <h2 class="section-title">Validator activity</h2>
+      <div class="cards">
+        <article class="card" :data-level="countLevel()">
+          <p class="label">Scheduled attesters</p>
+          <p class="figure" :class="levelClass(countLevel())" x-text="fleet().count == null ? '—' : fleet().count + (fleet().expected ? '/' + fleet().expected : '')"></p>
+          <p class="hint" x-text="fleet().count == null ? 'No recent schedule' : fleet().expected ? 'Scheduled / expected on this host' : 'Latest Prysm schedule'"></p>
+        </article>
+        <article class="card" :data-level="host().maintenance?.reboot || host().maintenance?.updates ? 'warn' : 'unknown'">
+          <p class="label">Ubuntu updates</p>
+          <p class="figure" :class="host().maintenance?.updates ? 'level-warn' : ''" x-text="host().maintenance?.updates ?? '—'"></p>
+          <p class="hint" x-text="host().maintenance?.age_hours == null ? 'Update cache unavailable' : 'Pending · cache updated ' + host().maintenance.age_hours + 'h ago'"></p>
+          <p class="hint level-warn" x-show="host().maintenance?.reboot">Reboot recommended</p>
+        </article>
+      </div>
+      <template x-for="client in clients()" :key="client.id">
+        <div class="cards">
+          <article class="card">
+            <p class="label" x-text="client.title + ' · since launch'"></p>
+            <p class="hint" x-text="client.prysm?.epochs ? client.prysm.epochs + ' epochs' : 'Awaiting cumulative summary'"></p>
+            <template x-for="vote in ['Inclusion','Source','Target','Head']" :key="vote">
+              <div class="reading">
+                <span x-text="vote"></span>
+                <strong :class="levelClass(voteLevel(client.prysm?.votes?.[vote]))" x-text="pct(client.prysm?.votes?.[vote])"></strong>
+              </div>
+            </template>
+          </article>
+          <article class="card">
+            <p class="label">Consensus balance</p>
+            <p class="hint">Estimates since launch · excludes execution rewards</p>
+            <template x-for="item in [['Total balance','balance',' PLS'],['Daily change','daily',' PLS/d'],['Est. APR','apr','%'],['Est. APY','apy','%']]" :key="item[1]">
+              <div class="reading">
+                <span x-text="item[0]"></span>
+                <strong x-text="amount(client.prysm?.[item[1]], item[2])"></strong>
+              </div>
+            </template>
+          </article>
+        </div>
+      </template>
+
       <h2 class="section-title">Host</h2>
       <div class="cards">
         <article class="card" :data-level="host().cpu?.level || 'unknown'">
@@ -106,7 +155,7 @@
           <div class="card-top">
             <div>
               <p class="label">Public IP</p>
-              <p class="ip" :class="levelClass(wan().ip ? 'ok' : 'unknown')" x-text="wan().ip || 'Unknown'"></p>
+              <p class="ip" :class="levelClass(wan().ip ? 'ok' : 'unknown')" x-text="hidden ? 'Hidden' : wan().ip || 'Unknown'"></p>
               <p class="hint" x-text="wanLine()"></p>
               <p class="hint" x-show="wanHistory()" x-text="wanHistory()"></p>
             </div>
