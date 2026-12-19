@@ -43,12 +43,12 @@ spec:
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
-              containerPort: 8090
+              containerPort: 8091
           env:
             - name: BIND_ADDRESS
               value: "0.0.0.0"
             - name: PORT
-              value: "8090"
+              value: "8091"
             - name: HOST_ROOT
               value: /host
             - name: HOST_PROC

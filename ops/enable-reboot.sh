@@ -16,7 +16,7 @@ if [[ ${1:-} == --always ]]; then
   docker update --restart always validator
 fi
 if [[ ${1:-} == --lan ]]; then
-  python3 -I setup_lan.py "${2:?Supply a LAN IPv4 address with prefix}"
+  python3 -I setup_lan.py "${2:?Supply a LAN IPv4 address with prefix}" "${3:-subnet}"
 elif [[ ${1:-} == --local ]]; then
   if [[ -f /etc/validatorwatch/lan.conf ]]; then
     mv /etc/validatorwatch/lan.conf /etc/validatorwatch/lan.disabled

@@ -18,10 +18,11 @@ def default_port():
         for line in Path(__file__).resolve().with_name(".env").read_text().splitlines():
             match = re.fullmatch(r"""PORT=["']?(\d{1,5})["']?\s*""", line)
             if match:
-                return int(match[1])
+                port = int(match[1])
+                return 8091 if port == 8090 else port
     except OSError:
         pass
-    return 8090
+    return 8091
 
 
 def fetch(port, private):

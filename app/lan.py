@@ -1,4 +1,4 @@
-"""Optional HTTPS on one directly connected private IPv4 subnet."""
+"""Optional HTTPS on the local subnet or all routed private IPv4 subnets."""
 import asyncio
 import ipaddress
 import logging
@@ -8,15 +8,21 @@ from pathlib import Path
 import uvicorn
 
 ROOT = Path("/host/etc/validatorwatch")
-PORT = 8091
+PORT = 8090
 PRIVATE = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 
 
 def configured():
     try:
-        interface = ipaddress.IPv4Interface((ROOT / "lan.conf").read_text().strip())
+        # Legacy one-line configurations retain the local-subnet restriction.
+        fields = (ROOT / "lan.conf").read_text().split()
+        if len(fields) == 1:
+            fields.append("subnet")
+        if len(fields) != 2 or fields[1] not in ("subnet", "private"):
+            return None
+        interface = ipaddress.IPv4Interface(fields[0])
         if any(interface.network.subnet_of(block) for block in PRIVATE):
-            return interface
+            return interface, fields[1]
     except (OSError, ValueError):
         pass
     return None
@@ -27,11 +33,17 @@ def allowed(request):
     # trust forwarded addresses, Host aliases or a TLS-terminating proxy.
     if request.scope["scheme"] != "https" or not request.client:
         return False
-    interface = configured()
-    if not interface or request.headers.get("host") != f"{interface.ip}:{PORT}":
+    config = configured()
+    if not config:
+        return False
+    interface, scope = config
+    if request.headers.get("host") != f"{interface.ip}:{PORT}":
         return False
     try:
-        return ipaddress.IPv4Address(request.client.host) in interface.network
+        peer = ipaddress.IPv4Address(request.client.host)
+        if scope == "private":
+            return any(peer in block for block in PRIVATE)
+        return peer in interface.network
     except ValueError:
         return False
 
@@ -46,15 +58,16 @@ async def serve(server):
     try:
         await server.serve()
     except (Exception, SystemExit):
-        logging.exception("LAN HTTPS unavailable. Check LAN address, certificate and port 8091.")
+        logging.exception("LAN HTTPS unavailable. Check LAN address, certificate and port 8090.")
 
 
 @asynccontextmanager
 async def listener(app):
-    interface = configured()
-    if not interface:
+    config = configured()
+    if not config:
         yield
         return
+    interface, _ = config
     # Share the event loop, collection task and history worker with HTTP.
     server = LanServer(uvicorn.Config(
         app, host=str(interface.ip), port=PORT, lifespan="off", proxy_headers=False,

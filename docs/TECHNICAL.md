@@ -6,7 +6,7 @@ ValidatorWatch is a single-container status page for one PulseChain validator PC
 
 It watches the host it runs on. Monitoring is local. Starting containers and rebooting require a separately installed host helper and confirmation.
 
-The page listens on every interface, port 8090. On the validator machine that is `http://127.0.0.1:8090`. From another machine on the LAN, use that host's address and the same port. It shows:
+The page listens on every interface, port 8091. On the validator machine that is `http://127.0.0.1:8091`. From another machine on the LAN, use that host's address and the same port. It shows:
 
 - A color banner: green healthy, lime notice, yellow warning, red down. Gray means that check could not be measured.
 - Host CPU, memory, disk free (the chain-data volume when it can be found), load, uptime, and network throughput. CPU and memory keep a short sparkline.
@@ -24,7 +24,7 @@ The usual install is the one-liner in the [README](../README.md). If you already
 docker compose down && docker compose up -d --build
 ```
 
-Open `http://127.0.0.1:8090` on this host, or `http://<validator-ip>:8090` from another machine on the LAN. After a code or bind change, use that same `down` and `up --build` pair so the new process replaces the old one.
+Open `http://127.0.0.1:8091` on this host, or `http://<validator-ip>:8091` from another machine on the LAN. After a code or bind change, use that same `down` and `up --build` pair so the new process replaces the old one.
 
 The same container without compose:
 
@@ -37,7 +37,7 @@ docker run -d --name validatorwatch --restart unless-stopped \
   -e HOST_ROOT=/host \
   -e HOST_PROC=/host/proc \
   -e BIND_ADDRESS=0.0.0.0 \
-  -e PORT=8090 \
+  -e PORT=8091 \
   validatorwatch:local
 ```
 
@@ -46,8 +46,8 @@ Stop it with `docker rm -f validatorwatch` or `docker compose down`.
 Check the API from this host or from the LAN address:
 
 ```bash
-curl -fsS http://127.0.0.1:8090/api/health
-curl -fsS http://127.0.0.1:8090/api/status
+curl -fsS http://127.0.0.1:8091/api/health
+curl -fsS http://127.0.0.1:8091/api/status
 ```
 
 `network_mode: host` is the supported setup. The clients listen on `127.0.0.1`, and the public-IP check should be the host's address. Do not add a `ports:` key to this service while it uses host networking.
@@ -64,7 +64,7 @@ Paste a second service next to geth, beacon, validator, and mev-boost. Keep thei
     network_mode: host
     environment:
       BIND_ADDRESS: 0.0.0.0
-      PORT: "8090"
+      PORT: "8091"
       HOST_ROOT: /host
       HOST_PROC: /host/proc
       CONTAINER_GETH: geth
@@ -105,12 +105,12 @@ Defaults for PulseChain Prysm
 | Beacon REST | `http://127.0.0.1:3500` | `http://127.0.0.1:3500` |
 | Execution HTTP | `http://127.0.0.1:8545` | often not open; set `GETH_IPC` to the socket |
 | mev-boost | `http://127.0.0.1:18550` | `http://127.0.0.1:18550` |
-| This page | `0.0.0.0:8090` | Keep separate from beacon metrics |
+| This page | `0.0.0.0:8091` | Keep separate from beacon metrics |
 
 Example, with the host root mounted at `/host`:
 
 ```bash
-PORT=8090 \
+PORT=8091 \
 BEACON_API=http://127.0.0.1:3500 \
 GETH_IPC=/host/home/validator/blockchain/geth.ipc \
 DATA_DIR=/host/home/validator/blockchain \
@@ -137,10 +137,10 @@ kubectl apply -k k8s/
 
 `kubectl apply -f k8s/namespace.yaml -f k8s/deployment.yaml -f k8s/service.yaml` is the same set.
 
-The Deployment uses `hostNetwork` and `BIND_ADDRESS=0.0.0.0`, so the page is on that node's LAN address at port 8090. Do not publish the port on the WAN. Probes still call `127.0.0.1`, which answers because `0.0.0.0` includes loopback. Set `BIND_ADDRESS=127.0.0.1` if the page should stay on the node only, then reach it with an SSH tunnel:
+The Deployment uses `hostNetwork` and `BIND_ADDRESS=0.0.0.0`, so the page is on that node's LAN address at port 8091. Do not publish the port on the WAN. Probes still call `127.0.0.1`, which answers because `0.0.0.0` includes loopback. Set `BIND_ADDRESS=127.0.0.1` if the page should stay on the node only, then reach it with an SSH tunnel:
 
 ```bash
-ssh -L 8090:127.0.0.1:8090 <node>
+ssh -L 8091:127.0.0.1:8091 <node>
 ```
 
 The pod mounts the node root at `/host` so disk numbers are the node's disks. That mount can read the node's files. A narrower `hostPath` plus `DATA_DIR` is enough when you only care about one chain directory.
@@ -154,7 +154,7 @@ Copy `.env.example` to `.env` next to `docker-compose.yml`. Compose picks those 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `BIND_ADDRESS` | `0.0.0.0` | IP to listen on. Must be an address, not a hostname. `0.0.0.0` is every interface. `127.0.0.1` keeps the page on this machine. |
-| `PORT` | `8090` | HTTP port. |
+| `PORT` | `8091` | HTTP port. |
 | `CONTAINER_GETH` | `geth` | Execution container name. |
 | `CONTAINER_BEACON` | `beacon` | Beacon container name. |
 | `CONTAINER_VALIDATOR` | `validator` | Validator container name. Comma-separated for more than one. |
@@ -251,7 +251,7 @@ Disk alerts use the host mount, not the container's own writable layer. If `/` i
 
 ## Security
 
-- The default bind is `0.0.0.0`. Any machine that can open port 8090 on this host can read metrics and container logs. Logs can contain validator pubkeys. There is no login. That is the trade-off for opening the page from other machines on the LAN.
+- The default bind is `0.0.0.0`. Any machine that can open port 8091 on this host can read metrics and container logs. Logs can contain validator pubkeys. There is no login. That is the trade-off for opening the page from other machines on the LAN.
 - Do not port-forward this to the WAN. Keep the port on the admin LAN. Set `BIND_ADDRESS=127.0.0.1` when the page should stay on this machine, and use an SSH tunnel from elsewhere.
 - There is no CORS header. A website in the same browser cannot read the API from another origin.
 - `docker.sock` is root-equivalent on the host. This process only lists, inspects, reads logs, and reads one-shot stats. The optional local bridge can ask the host helper to start registered containers or perform an ordered reboot. A read-only mount is still a privileged read of the engine. If the engine rejects calls on a `:ro` socket, mount it without `:ro`. That does not make the socket safer; it only lets the API connection write its requests.
@@ -266,18 +266,18 @@ Disk alerts use the host mount, not the container's own writable layer. If `/` i
 docker compose down && docker compose up -d --build
 ```
 
-`docker ps` should show `validatorwatch`. `docker logs validatorwatch` prints `listening on 0.0.0.0:8090` unless you set another `BIND_ADDRESS`. `curl -fsS http://127.0.0.1:8090/api/health` should return JSON. A bind error usually means the port is taken.
+`docker ps` should show `validatorwatch`. `docker logs validatorwatch` prints `listening on 0.0.0.0:8091` unless you set another `BIND_ADDRESS`. `curl -fsS http://127.0.0.1:8091/api/health` should return JSON. A bind error usually means the port is taken.
 
-**Another machine gets connection refused or a timeout.** On this host, `ss -ltn | grep 8090` should show `0.0.0.0:8090`. If it shows `127.0.0.1:8090`, the running container still has the old bind: run the compose command above, and check that `.env` does not set `BIND_ADDRESS=127.0.0.1`. If the socket is `0.0.0.0:8090` and other machines still cannot connect, the host firewall is dropping the port. With ufw:
+**Another machine gets connection refused or a timeout.** On this host, `ss -ltn | grep 8091` should show `0.0.0.0:8091`. If it shows `127.0.0.1:8091`, the running container still has the old bind: run the compose command above, and check that `.env` does not set `BIND_ADDRESS=127.0.0.1`. If the socket is `0.0.0.0:8091` and other machines still cannot connect, the host firewall is dropping the port. With ufw:
 
 ```bash
-sudo ufw allow from 192.168.1.0/24 to any port 8090 proto tcp
+sudo ufw allow from 192.168.1.0/24 to any port 8091 proto tcp
 sudo ufw status
 ```
 
-Replace `192.168.1.0/24` with your own LAN subnet. Allow that subnet only. Do not use `ufw allow 8090` without a `from` address.
+Replace `192.168.1.0/24` with your own LAN subnet. Allow that subnet only. Do not use `ufw allow 8091` without a `from` address.
 
-**Port 8090 is already in use.** Pick an available `PORT` and open that URL.
+**Port 8091 is already in use.** Pick an available `PORT` and open that URL.
 
 **Every container card says unknown.** The socket is missing or not readable. The note under the banner says which. The process needs to be root or in the host's `docker` group. On k3s without Docker, this is expected until you remove the socket mount.
 
@@ -299,7 +299,7 @@ Replace `192.168.1.0/24` with your own LAN subnet. Allow that subnet only. Do no
 
 **The Service has no endpoints that answer.** The pod is not ready, or `BIND_ADDRESS` was set back to `127.0.0.1`. Loopback does not accept traffic that arrives on the node address. Set `BIND_ADDRESS=0.0.0.0` and restart the pod.
 
-**Styles or charts never appear.** They are served from `/static/vendor/` by this app, not from a CDN at view time. Hard-refresh. `curl -I http://127.0.0.1:8090/static/app.js` should be HTTP 200.
+**Styles or charts never appear.** They are served from `/static/vendor/` by this app, not from a CDN at view time. Hard-refresh. `curl -I http://127.0.0.1:8091/static/app.js` should be HTTP 200.
 
 ## Development
 
@@ -352,7 +352,7 @@ Consensus withdrawals reduce the validator balance and pay the withdrawal addres
 
 The optional [systemd socket](https://www.freedesktop.org/software/systemd/man/252/systemd.socket.html) listens on a root-only Unix socket under /run, reachable via the existing /host bind mount. No sudoers changes or privileged container are needed. The Docker socket already provides root-equivalent access. Only run trusted code on this machine. Never expose the management path through a reverse proxy.
 
-The browser requires a loopback HTTP URL or the configured HTTPS LAN address, an exact same-origin POST and confirmation header. A second Uvicorn listener shares the main event loop and status collector. It binds only to the IPv4 address in /etc/validatorwatch/lan.conf on port 8091. Only clients from the configured directly connected RFC 1918 subnet with the exact IP and port in Host are allowed. Both listeners ignore forwarding headers. Reserve the chosen IP and restrict firewall access to trusted devices. The LAN listener is independent of BIND_ADDRESS. Select local-only mode in setup to turn it off. A TLS startup failure is logged and leaves HTTP monitoring available.
+The browser requires a loopback HTTP URL or the configured HTTPS LAN address, an exact same-origin POST and confirmation header. A second Uvicorn listener shares the main event loop and status collector. It binds only to the IPv4 address in /etc/validatorwatch/lan.conf on port 8090. The first line of lan.conf holds the assigned interface address and prefix. The optional second line is `subnet` (default for legacy files) or `private` (all three [RFC 1918 ranges](https://www.rfc-editor.org/rfc/rfc1918#section-3)). Invalid settings disable HTTPS. The Host header must match the selected IP and port exactly. Routing and firewall policy still apply. Source NAT may make clients appear to share a private gateway address. Both listeners ignore forwarding headers. Reserve the chosen IP and restrict firewall access to trusted devices. The LAN listener is independent of BIND_ADDRESS. Select local-only mode in setup to turn it off. A TLS startup failure is logged and leaves HTTP monitoring available.
 
 Ubuntu setup requires iproute2 and OpenSSL for LAN mode. The self-signed certificate and private key stay in /etc/validatorwatch with root-only access. Certificates last 365 days and setup renews them when less than a week remains or the configured address changes. Recheck the fingerprint on renewal. The installer passes --always to the helper only after the operator accepts the restart policy changes. Docker updates apply sequentially. Check all three policies if one update fails.
 

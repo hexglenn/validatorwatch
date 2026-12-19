@@ -90,7 +90,7 @@
           <p class="hint" x-text="host().maintenance?.age_hours == null ? 'Update cache unavailable' : 'Pending · cache updated ' + host().maintenance.age_hours + 'h ago'"></p>
           <p class="hint level-notice" x-show="host().maintenance?.reboot">Reboot recommended</p>
           <div x-cloak x-show="data?.reboot_enabled">
-            <p class="hint" x-show="!localControl()">Use the configured HTTPS address on port 8091 or an SSH tunnel for host controls.</p>
+            <p class="hint" x-show="!localControl()">Use the configured HTTPS address on port 8090 or an SSH tunnel for host controls.</p>
             <div class="tools restart" x-show="localControl()">
               <button type="button" :disabled="rebootBusy" @click="$refs.rebootDialog.showModal()">Restart host…</button>
             </div>

@@ -36,6 +36,13 @@ def env_int(name: str, default: int, low: int, high: int) -> int:
     return max(low, min(high, value))
 
 
+def http_port() -> int:
+    # Old checkouts can be rebuilt with Compose without rerunning install.sh.
+    # Never bind cleartext HTTP on the reserved HTTPS port.
+    port = env_int("PORT", 8091, 1, 65535)
+    return 8091 if port == 8090 else port
+
+
 def env_float(name: str, default: float, low: float, high: float) -> float:
     raw = os.environ.get(name)
     if raw is None or not raw.strip():
@@ -118,7 +125,7 @@ class Settings:
 def get_settings() -> Settings:
     return Settings(
         bind_address=env_str("BIND_ADDRESS", "0.0.0.0"),
-        port=env_int("PORT", 8090, 1, 65535),
+        port=http_port(),
         container_geth=env_str("CONTAINER_GETH", "geth"),
         container_beacon=env_str("CONTAINER_BEACON", "beacon"),
         container_validator=env_str("CONTAINER_VALIDATOR", "validator"),
