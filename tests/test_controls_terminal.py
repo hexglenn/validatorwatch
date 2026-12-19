@@ -122,3 +122,13 @@ def test_ascii_pages(width, height):
         for _, lines in output:
             assert len(lines) <= height-3
             assert all(len(line) < width and line.isascii() and line.isprintable() for line, _ in lines)
+
+
+def test_combined_terminal_layout():
+    data = dict(summary={}, containers=dict(containers=[
+        dict(role="validator", title="Validator", status="running")]))
+    wide = watch.pages(data, True, 130, 22)
+    assert len(wide) == 1 and " | " in wide[0][1][0][0]
+    tall = watch.pages(data, True, 64, 40)
+    assert len(tall) == 1 and ("Validator", "bold") in tall[0][1]
+    assert len(watch.pages(data, True, 40, 8)) > 1

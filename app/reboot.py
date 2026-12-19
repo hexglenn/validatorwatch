@@ -1,4 +1,4 @@
-"""Local-only bridge to an explicitly installed Ubuntu helper."""
+"""Loopback and private HTTPS bridge to an explicitly installed Ubuntu helper."""
 import asyncio
 import re
 from pathlib import Path
@@ -6,6 +6,7 @@ from pathlib import Path
 from fastapi import HTTPException, Request
 
 from app.config import get_settings
+from app import lan
 
 SOCKET = Path("/host/run/validatorwatch-reboot.sock")
 
@@ -57,15 +58,15 @@ async def request_reboot(request: Request):
 
 async def _request(request, role):
     action = "confirm-start-" + role if role else "confirm-reboot"
-    # SSH local forwarding terminates at loopback. Reject direct LAN requests,
-    # cross-origin forms and DNS rebinding even when the helper is installed.
     host = request.headers.get("host", "")
-    if (not request.client or request.client.host != "127.0.0.1"
-            or not re.fullmatch(r"127\.0\.0\.1:[0-9]{1,5}", host)
-            or request.headers.get("origin") != "http://" + host
+    scheme = request.scope["scheme"]
+    loopback = (scheme == "http" and request.client and request.client.host == "127.0.0.1"
+                and re.fullmatch(r"127\.0\.0\.1:[0-9]{1,5}", host))
+    if (not (loopback or lan.allowed(request))
+            or request.headers.get("origin") != f"{scheme}://{host}"
             or request.headers.get("x-validatorwatch-action") != action
             or request.headers.get("content-length") != "32"):
-        raise HTTPException(403, "Use a loopback connection or SSH tunnel and the confirmation code.")
+        raise HTTPException(403, "Use the configured LAN HTTPS address or loopback and the confirmation code.")
     if not installed():
         raise HTTPException(503, "Reboot helper unavailable or nonstandard container names.")
     code = await request.body()

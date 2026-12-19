@@ -68,8 +68,15 @@
     <p class="empty" x-show="error" x-text="error"></p>
     <p class="empty" x-show="!data && !error">Reading the host…</p>
 
-    <section x-show="data" x-cloak>
-      <h2 class="section-title">Validator activity</h2>
+    <section class="dashboard-panels" x-show="data" x-cloak>
+      <div class="panel-group" :style="{order: panelOrder.indexOf('activity')}">
+        <div class="panel-heading">
+          <h2 class="section-title">Validator activity</h2>
+          <div class="panel-actions">
+            <button type="button" aria-label="Move Validator activity up" :disabled="!neighbor('activity', -1)" @click="movePanel('activity', -1, $el)">↑</button>
+            <button type="button" aria-label="Move Validator activity down" :disabled="!neighbor('activity', 1)" @click="movePanel('activity', 1, $el)">↓</button>
+          </div>
+        </div>
       <div class="cards">
         <article class="card" :data-level="countLevel()">
           <p class="label">Scheduled attesters</p>
@@ -83,7 +90,7 @@
           <p class="hint" x-text="host().maintenance?.age_hours == null ? 'Update cache unavailable' : 'Pending · cache updated ' + host().maintenance.age_hours + 'h ago'"></p>
           <p class="hint level-notice" x-show="host().maintenance?.reboot">Reboot recommended</p>
           <div x-cloak x-show="data?.reboot_enabled">
-            <p class="hint" x-show="!localControl()">Use an SSH tunnel to restart this host.</p>
+            <p class="hint" x-show="!localControl()">Use the configured HTTPS address on port 8091 or an SSH tunnel for host controls.</p>
             <div class="tools restart" x-show="localControl()">
               <button type="button" :disabled="rebootBusy" @click="$refs.rebootDialog.showModal()">Restart host…</button>
             </div>
@@ -92,7 +99,7 @@
           <dialog x-ref="rebootDialog" class="restart-dialog" @close="$refs.rebootCode.value = ''">
             <form @submit.prevent="restartHost()">
               <h2>Restart Ubuntu?</h2>
-              <p>Voting will pause. Stop validator, beacon and geth in order, then reboot the host. This may take more than 11 minutes. The SSH tunnel will disconnect.</p>
+              <p>Voting will pause. Stop validator, beacon and geth in order, then reboot the host. This may take more than 11 minutes. This connection will close.</p>
               <label>Host confirmation code
                 <input type="password" x-ref="rebootCode" required autocomplete="off" pattern="[0-9a-f]{32}" maxlength="32">
               </label>
@@ -139,9 +146,18 @@
         </div>
       </template>
 
+      </div>
+      <div class="panel-group" :style="{order: panelOrder.indexOf('history')}" x-show="clients().length">
+        <div class="panel-heading">
+          <h2 class="section-title">Duty history</h2>
+          <div class="panel-actions">
+            <button type="button" aria-label="Move Duty history up" :disabled="!neighbor('history', -1)" @click="movePanel('history', -1, $el)">↑</button>
+            <button type="button" aria-label="Move Duty history down" :disabled="!neighbor('history', 1)" @click="movePanel('history', 1, $el)">↓</button>
+          </div>
+        </div>
       <template x-for="client in clients()" :key="'history-' + client.id">
         <div>
-          <h2 class="section-title" x-text="client.title + ' · Duty history'"></h2>
+          <p class="hint" x-show="clients().length > 1" x-text="client.title"></p>
           <div class="cards">
             <article class="card" :data-level="client.activity?.missed ? 'warn' : 'unknown'">
               <p class="label">Missed attestations · 24h</p>
@@ -156,7 +172,7 @@
               </details>
             </article>
             <article class="card">
-              <p class="label">Block proposals · 30d</p>
+              <p class="label">Block proposals · Max</p>
               <p class="figure" x-text="client.activity ? (client.activity.totals.submitted || 0) + ' submitted' : '—'"></p>
               <p class="hint" x-show="client.activity" x-text="(client.activity?.totals?.chosen || 0) + ' scheduled · ' + (client.activity?.totals?.failed || 0) + ' failed'"></p>
               <p class="hint" x-text="'Last selection · ' + since(client.activity?.last?.chosen)"></p>
@@ -170,18 +186,27 @@
               </details>
             </article>
             <article class="card" :data-level="client.activity?.sync ? 'ok' : 'unknown'">
-              <p class="label">Sync committee</p>
+              <p class="label">Sync committee · Max</p>
               <p class="figure" :class="client.activity?.sync ? 'level-ok' : ''" x-text="client.activity?.sync == null ? '—' : client.activity.sync + ' active'"></p>
               <p class="hint" x-text="'Last observed selection · ' + since(client.activity?.last?.committee)"></p>
-              <p class="hint">Based on observed duties over 30 days</p>
+              <p class="hint" x-show="client.activity" x-text="(client.activity?.committee_periods ?? 0) + ' periods observed · ' + (client.activity?.totals?.committee ?? 0) + ' total memberships'"></p>
             </article>
           </div>
         </div>
       </template>
 
+      </div>
+      <div class="panel-group" :style="{order: panelOrder.indexOf('fees')}" x-show="!hidden">
+        <div class="panel-heading">
+          <h2 class="section-title">Fee recipients · Next validator</h2>
+          <div class="panel-actions">
+            <button type="button" aria-label="Move Fee recipients · Next validator up" :disabled="!neighbor('fees', -1)" @click="movePanel('fees', -1, $el)">↑</button>
+            <button type="button" aria-label="Move Fee recipients · Next validator down" :disabled="!neighbor('fees', 1)" @click="movePanel('fees', 1, $el)">↓</button>
+          </div>
+        </div>
       <template x-if="!hidden">
         <div>
-          <h2 class="section-title">Fee recipients · Next validator</h2>
+
           <div class="cards">
             <template x-for="wallet in data?.containers?.wallets || []" :key="wallet.address">
               <article class="card" :data-level="wallet.ready ? 'ok' : 'unknown'">
@@ -194,6 +219,9 @@
                 <p class="hint" x-text="usd(wallet.balance, ' PLS')"></p>
                 <progress x-show="wallet.percent != null" :value="wallet.percent || 0" max="100" aria-label="Progress toward 32 million PLS"></progress>
                 <p class="hint" x-text="wallet.balance == null ? 'Waiting for synced local geth' : amount(wallet.remaining, ' PLS') + ' remaining ' + usd(wallet.remaining, ' PLS')"></p>
+                <p class="hint eta" x-show="wallet.balance != null" x-text="walletEta(wallet)"></p>
+                <p class="hint" x-show="wallet.eta?.state === 'estimate'"
+                   x-text="amount(wallet.eta?.per_day, ' PLS/day') + ' net over ' + (wallet.eta?.window_days || 0).toFixed(1) + ' days · includes transfers'"></p>
                 <p class="hint" x-text="'Target · 32,000,000 PLS ' + usd(wallet.target, ' PLS') + ' · allow extra for gas'"></p>
               </article>
             </template>
@@ -202,7 +230,15 @@
         </div>
       </template>
 
-      <h2 class="section-title">Host</h2>
+      </div>
+      <div class="panel-group" :style="{order: panelOrder.indexOf('host')}">
+        <div class="panel-heading">
+          <h2 class="section-title">Host</h2>
+          <div class="panel-actions">
+            <button type="button" aria-label="Move Host up" :disabled="!neighbor('host', -1)" @click="movePanel('host', -1, $el)">↑</button>
+            <button type="button" aria-label="Move Host down" :disabled="!neighbor('host', 1)" @click="movePanel('host', 1, $el)">↓</button>
+          </div>
+        </div>
       <div class="cards">
         <article class="card" :data-level="host().cpu?.level || 'unknown'">
           <p class="label">CPU</p>
@@ -277,7 +313,15 @@
         </article>
       </div>
 
-      <h2 class="section-title">Containers</h2>
+      </div>
+      <div class="panel-group" :style="{order: panelOrder.indexOf('containers')}">
+        <div class="panel-heading">
+          <h2 class="section-title">Containers</h2>
+          <div class="panel-actions">
+            <button type="button" aria-label="Move Containers up" :disabled="!neighbor('containers', -1)" @click="movePanel('containers', -1, $el)">↑</button>
+            <button type="button" aria-label="Move Containers down" :disabled="!neighbor('containers', 1)" @click="movePanel('containers', 1, $el)">↓</button>
+          </div>
+        </div>
       <dialog x-ref="startDialog" class="restart-dialog" @close="$refs.startForm.reset()">
         <form x-ref="startForm" @submit.prevent="startClient()">
           <h2 x-text="'Start ' + (startRole === 'mevboost' ? 'MEV-Boost' : startRole) + '?'"></h2>
@@ -335,7 +379,15 @@
         </template>
       </div>
 
-      <h2 class="section-title">Chain</h2>
+      </div>
+      <div class="panel-group" :style="{order: panelOrder.indexOf('chain')}">
+        <div class="panel-heading">
+          <h2 class="section-title">Chain</h2>
+          <div class="panel-actions">
+            <button type="button" aria-label="Move Chain up" :disabled="!neighbor('chain', -1)" @click="movePanel('chain', -1, $el)">↑</button>
+            <button type="button" aria-label="Move Chain down" :disabled="!neighbor('chain', 1)" @click="movePanel('chain', 1, $el)">↓</button>
+          </div>
+        </div>
       <div class="cards">
         <article class="card" :data-level="chainLevel(chain().geth)">
           <div class="card-top">
@@ -365,6 +417,7 @@
           <p class="figure" x-text="mevFigure()"></p>
           <p class="hint" x-text="chain().mev?.summary || 'No answer'"></p>
         </article>
+      </div>
       </div>
     </section>
 

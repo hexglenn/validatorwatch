@@ -28,7 +28,9 @@ def test_complete_votes_and_unique_duties():
     assert result["last"]["chosen"]["at"] == 100
     card["prysm"] = {}
     activity.update(db, {}, {"containers": [card]}, 31*activity.DAY)
-    assert not card["activity"]["totals"]
+    assert card["activity"]["totals"] == result["totals"]
+    assert card["activity"]["committee_periods"] == 1
+    assert not card["activity"]["samples"]
 
 
 def test_disk_forecast():
@@ -71,3 +73,22 @@ def test_advertised_dns(monkeypatch):
     assert asyncio.run(recipients.advertisement(opts, dict(ip="192.0.2.4")))["state"] == "mismatch"
     monkeypatch.setattr(recipients, "resolve_ipv4", lambda name: [])
     assert asyncio.run(recipients.advertisement(dict(dns="other.example"), {}))["state"] == "unresolved"
+
+
+def test_projection_waits_for_data_and_separates_recipients():
+    db = sqlite3.connect(":memory:")
+    wallet = dict(address="0x" + "aa"*20, ready=False)
+    for hour in range(25):
+        wallet.update(balance=100+hour, remaining=148-hour)
+        activity.update(db, {}, dict(wallets=[wallet]), hour*3600)
+        if hour < 24:
+            assert wallet["eta"]["state"] == "learning"
+    assert wallet["eta"]["per_day"] == 24
+    assert wallet["eta"]["at"] == 86400 + 124*3600
+    wallet.update(balance=80, remaining=192)
+    activity.update(db, {}, dict(wallets=[wallet]), 90000)
+    assert wallet["eta"]["state"] == "flat"
+    wallet.update(address="0x"+"bb"*20)
+    activity.update(db, {}, dict(wallets=[wallet]), 90000)
+    assert wallet["eta"]["state"] == "learning"
+    assert wallet["address"] not in str(db.execute("SELECT * FROM observations").fetchall())

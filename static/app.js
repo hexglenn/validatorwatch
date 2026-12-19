@@ -33,6 +33,18 @@ function dashboard() {
         match:"Advertised IP matches", mismatch:ad.ignored ? "IP mismatch ignored" : "Advertised IP differs"};
       return (label[ad.state] || "Advertisement unavailable") + (ad.ip ? " · " + ad.ip : "");
     },
+    walletEta(wallet) {
+      const e = wallet.eta;
+      if (wallet.ready) return "Target reached";
+      if (!e) return "Target date unavailable";
+      if (e.state === "learning") return "Estimating after 24h of balance readings";
+      if (e.state === "flat") return "No target date · balance is flat or falling";
+      if (e.state === "distant") return "Over 100 years at current net growth";
+      const left = e.days < 1 ? "under a day" : e.days === 1 ? "1 day" : Math.ceil(e.days) + " days";
+      const date = new Date(e.at * 1000).toLocaleDateString(undefined,
+        {month:"short", day:"numeric", year:"numeric"});
+      return "Estimated " + date + " · " + left + " left";
+    },
     forecastLine(f) {
       if (!f) return "Forecast unavailable";
       if (f.state === "learning") return "Forecast needs 24h of readings";
@@ -124,7 +136,8 @@ function dashboard() {
     rebootMessage: "",
 
     localControl() {
-      return location.hostname === "127.0.0.1" && location.protocol === "http:";
+      return (location.hostname === "127.0.0.1" && location.protocol === "http:") ||
+        (location.protocol === "https:" && location.port === "8091");
     },
     async restartHost() {
       if (this.rebootBusy || !this.localControl() || !this.data?.reboot_enabled) return;
@@ -150,7 +163,26 @@ function dashboard() {
       }
     },
 
+    panelOrder: ["activity", "history", "fees", "host", "containers", "chain"],
+    neighbor(key, step) {
+      const shown = this.panelOrder.filter(k => !(k === "fees" && this.hidden) &&
+        !(k === "history" && !this.clients().length));
+      return shown[shown.indexOf(key) + step];
+    },
+    movePanel(key, step, button) {
+      const other = this.neighbor(key, step);
+      if (!other) return;
+      // Swap visible neighbors, preserving the place of any privacy-hidden panel.
+      this.panelOrder = this.panelOrder.map(k => k === key ? other : k === other ? key : k);
+      try { localStorage.setItem("vw-panels", JSON.stringify(this.panelOrder)); } catch {}
+      this.$nextTick(() => button.closest(".panel-heading")?.scrollIntoView({block:"nearest"}));
+    },
     start() {
+      try {
+        const saved = JSON.parse(localStorage.getItem("vw-panels"));
+        if (Array.isArray(saved) && saved.length === this.panelOrder.length &&
+            this.panelOrder.every(k => saved.includes(k))) this.panelOrder = saved;
+      } catch {}
       try {
         this.ignoredIP = localStorage.getItem("vw-ignore") || "";
         this.hidden = localStorage.getItem("vw-private") === "1";

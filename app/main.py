@@ -10,10 +10,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from app import __version__, reboot
+from app import __version__, reboot, lan
 from app.collectors import activity, recipients
 from app.collectors.chain import collect_chain
 from app.collectors.containers import collect_containers
@@ -40,7 +40,8 @@ async def _monitor():
 async def lifespan(app):
     worker = asyncio.create_task(_monitor()) if os.getenv("HISTORY_PATH") else None
     try:
-        yield
+        async with lan.listener(app):
+            yield
     finally:
         if worker:
             worker.cancel()
@@ -56,6 +57,8 @@ _status_guard = asyncio.Lock()
 
 @app.middleware("http")
 async def no_store(request, call_next):
+    if request.scope["scheme"] == "https" and not lan.allowed(request):
+        return Response(status_code=403)
     response = await call_next(request)
     if not request.url.path.startswith("/static/vendor/"):
         response.headers["Cache-Control"] = "no-store"

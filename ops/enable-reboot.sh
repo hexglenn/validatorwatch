@@ -1,11 +1,30 @@
 #!/usr/bin/env bash
-# Run manually on the Ubuntu host. install.sh never invokes this script.
+# Explicit opt-in from install.sh, or run manually on the Ubuntu host.
 set -euo pipefail
 cd "$(dirname "$0")"
 if [[ $EUID -ne 0 ]]; then echo "Run with sudo." >&2; exit 1; fi
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 077
 install -d -o root -g root -m 0700 /etc/validatorwatch
+# The installer passes --always only after explaining the policy change.
+# A manual call without this option retains the old registration-only behavior.
+if [[ ${1:-} == --always ]]; then
+  shift
+  docker inspect --type container geth beacon validator >/dev/null
+  docker update --restart always geth
+  docker update --restart always beacon
+  docker update --restart always validator
+fi
+if [[ ${1:-} == --lan ]]; then
+  python3 -I setup_lan.py "${2:?Supply a LAN IPv4 address with prefix}"
+elif [[ ${1:-} == --local ]]; then
+  if [[ -f /etc/validatorwatch/lan.conf ]]; then
+    mv /etc/validatorwatch/lan.conf /etc/validatorwatch/lan.disabled
+  fi
+elif [[ $# -ne 0 ]]; then
+  echo "Unknown setup option" >&2
+  exit 1
+fi
 # Register even exited clients. Reboot retains its separate strict preflight.
 python3 -I -c 'import runpy; runpy.run_path("reboot_host.py")["enroll"]()'
 install -o root -g root -m 0700 reboot_host.py /etc/validatorwatch/reboot_host.py

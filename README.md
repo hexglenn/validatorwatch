@@ -1,6 +1,6 @@
 # ValidatorWatch
 
-ValidatorWatch is a status page for one PulseChain validator machine. It shows whether the PC, geth, the beacon, the validator client, and mev-boost are up, plus peer counts, the public IP, and a simple internet check. It only watches the machine it runs on. Host control is disabled unless you install the optional helper separately.
+ValidatorWatch is a status page for one PulseChain validator machine. It shows whether the PC, geth, the beacon, the validator client, and mev-boost are up, plus peer counts, the public IP, and a simple internet check. It only watches the machine it runs on. Host control is optional and disabled on a fresh install unless you opt in.
 
 ![ValidatorWatch dashboard with illustrative sample data](image.jpg)
 
@@ -32,13 +32,19 @@ git clone https://github.com/hexglenn/validatorwatch /opt/validatorwatch && bash
 
 On the validator machine, open `http://127.0.0.1:8090`.
 
-From another computer on your network, open `http://<that-machine-ip>:8090`. The install script prints the address when it finishes.
+From another computer on your network, open `http://<that-machine-ip>:8090`. The install script prints the address when it finishes. For direct LAN control, opt into [HTTPS on port 8091](#direct-lan-access).
 
 There is no login. Do not forward this port to the internet. If another machine on your LAN cannot connect, allow the port from your own subnet only. The [technical notes](docs/TECHNICAL.md) have a ufw example.
 
+Use the up and down buttons beside any section heading to arrange the dashboard. Each browser remembers the order separately for HTTP and HTTPS. Status and alerts stay at the top.
+
 ## Terminal dashboard
 
-These two screens show the Ubuntu terminal client in a 68-column by 17-row window with sample data and privacy mode enabled. Colors depend on your terminal theme.
+The client combines overview and validator details side by side when they fit, stacks them in a tall terminal, and uses extra pages only as needed. These previews use the terminal renderer with sample data and privacy enabled. Colors depend on your terminal theme.
+
+![Wide terminal showing the overview and validator side by side](terminal-wide.png)
+
+In a smaller 68-column by 17-row window, the same readings span two screens.
 
 ![Terminal overview with a reboot notice, running containers, peers and disk forecast](terminal-overview.png)
 
@@ -76,7 +82,7 @@ BEACON_P2P_PORT=12000,13000
 BEACON_API=http://127.0.0.1:3500
 ```
 
-Change the `CONTAINER_*` lines if `docker ps` shows different names. `PORT` is the dashboard. If something else is already on 8090, pick another port, such as `8091`. `GETH_P2P_PORT` and `BEACON_P2P_PORT` are the peer ports you forward; the page names them on the chain cards. Use `12000,13000` when the beacon listens on both.
+Change the `CONTAINER_*` lines if `docker ps` shows different names. `PORT` is the dashboard. If something else is already on 8090, pick another port, such as `8092`. Port 8091 is reserved for optional LAN HTTPS. `GETH_P2P_PORT` and `BEACON_P2P_PORT` are the peer ports you forward; the page names them on the chain cards. Use `12000,13000` when the beacon listens on both.
 
 After you edit `.env`, run the update command below. Every other setting, including beacon and geth URLs, is listed in `.env.example` and in the [technical notes](docs/TECHNICAL.md).
 
@@ -96,6 +102,8 @@ USD values use a recent PLS quote from CoinGecko or a WPLS/USDC estimate from DE
 
 **Fee recipients** shows progress toward 32,000,000 PLS for each distinct `--suggested-fee-recipient` in the beacon and validator Docker arguments. A shared address gets one progress bar. The balance comes from synced local geth on PulseChain mainnet. It includes all funds in the account. Withdrawals can go to a separate address, and validator-specific overrides may route fees elsewhere. Allow extra PLS for gas. The dashboard never initiates a deposit.
 
+Each address gets an estimated time remaining and target date after at least 24 hours and 18 hourly samples. The estimate uses the change between the oldest retained balance and the current balance over up to 30 days. Transfers and irregular payouts can move the date significantly. A flat or falling balance has no projected date.
+
 **Public IP** compares the current IPv4 with the beacon’s `--p2p-host-ip` or, if absent, the IPv4 records for `--p2p-host-dns`. A match on any record is enough. **Ignore this mismatch** clears just that warning in this browser. Choose **Restore IP warning** to undo it. A changed address or dashboard service restart resets the acknowledgement.
 
 ## Duty history and disk forecasts
@@ -103,16 +111,16 @@ USD values use a recent PLS quote from CoinGecko or a WPLS/USDC estimate from DE
 Docker Compose enables background sampling even while the browser is closed. Open the dashboard to see brief celebrations for newly detected proposer selections and sync committee membership. Reduced motion settings are respected.
 
 - **Missed attestations** shows exact misses in complete observed epochs over the last 24 hours. Expand recent misses for the epoch breakdown. Gaps in monitoring or incomplete logs can reduce coverage.
-- **Block proposals** tracks scheduled, submitted and explicitly failed proposals over 30 days. Submission alone cannot prove the block was accepted. **Sync committee** needs per-account Prysm metrics. Times show when ValidatorWatch first observed each event.
+- **Block proposals** tracks scheduled, submitted and explicitly failed proposals for **Max**, meaning all events retained on this installation. Submission alone cannot prove the block was accepted. **Sync committee** shows current membership, all observed periods and total memberships. It needs per-account Prysm metrics. Removing the data volume loses this history. Previously expired events cannot be restored. Times show when ValidatorWatch first observed each event.
 - **Disk free** estimates time remaining from up to seven days of readings. It needs at least 24 hours of data and warns when a disk could fill within 14 days. Large downloads or cleanup can temporarily skew the trend.
 
 See [collection and retention details](docs/TECHNICAL.md#local-observations).
 
 ## Start a stopped container
 
-Use the same [host setup and SSH tunnel](#optional-host-reboot) as reboot. If the earlier reboot helper is already installed, rerun `sudo bash ops/enable-reboot.sh` once after the update. It preserves your code and registers current Docker IDs. Review the containers before registration. Repeat registration after replacing a container or adding MEV-Boost.
+Use the [optional host setup](#optional-host-reboot) below. Review your containers before registering them. Repeat registration after replacing a container or adding MEV-Boost.
 
-On the loopback dashboard, **Start** replaces the status badge on a registered exited container. It starts only that existing container. Running, paused, restarting or missing clients have no action. Enter the same host confirmation code for each attempt. Verify the resulting logs and health.
+On the HTTPS or loopback dashboard, **Start** replaces the status badge on a registered exited container. It starts only that existing container. Running, paused, restarting or missing clients have no action. Enter the same host confirmation code for each attempt. Verify the resulting logs and health.
 
 1. Start **geth** first. **Beacon** requires geth to be running.
 2. **MEV-Boost** can start independently. Check it before signing if you rely on a builder.
@@ -122,23 +130,37 @@ On the loopback dashboard, **Start** replaces the status badge on a registered e
 
 This feature is for Ubuntu with systemd, Docker Engine and the standard `validator`, `beacon` and `geth` names. The dashboard shows each container’s restart policy. Check that Docker starts on boot and all three policies are `always`. Confirm the host can boot unattended, any chain storage mounts automatically and SSH will be available after boot. You may miss duties during maintenance.
 
-After updating the dashboard, run the following on the host once. The setup checks prerequisites and installs a root-owned helper. It leaves Docker policies unchanged and does not initiate a reboot.
+Run the installer interactively. Every install or reinstall asks whether to install or update host controls. **No** is the default. Skipping does not run sudo, remove an existing helper or change restart policies. Noninteractive installs skip this prompt.
 
 ```bash
-cd ~/validatorwatch
-sudo bash ops/enable-reboot.sh
-sudo cat /etc/validatorwatch/reboot.code
+cd ~/validatorwatch && git pull --ff-only && bash install.sh
 ```
 
-Keep the confirmation code private. On your remote computer, open an SSH tunnel using your Ubuntu username and host address. Use remote port 8090 unless you changed it.
+1. Choose **Yes** for host controls to authorize sudo, set the Docker restart policy to `always` for geth, beacon and validator in that order, and register the current container IDs. This allows Docker to start the validator on boot. First verify that these keys cannot sign on another host. MEV-Boost keeps its existing restart policy.
+2. Choose **Yes** for LAN HTTPS and select your host’s private IPv4 address with its subnet prefix. The installer prints the HTTPS address and certificate fingerprint. Reserve the IP on your router. Choosing **No** at this second prompt selects local/SSH-only controls. The installer restarts only the dashboard to load the new configuration.
+3. Retrieve the reusable code privately on the host with `sudo cat /etc/validatorwatch/reboot.code`. Reinstallation preserves this code. Never enter your sudo password in the dashboard.
+
+### Direct LAN access
+
+Open `https://<validator-IP>:8091` from the same subnet. For example, a host at 192.168.1.20 would use `https://192.168.1.20:8091`. The installer generates a self-signed certificate. Before trusting it, compare its SHA-256 fingerprint in the browser with the value printed by the installer or run this on the trusted host.
+
+```bash
+sudo openssl x509 -in /etc/validatorwatch/lan.crt -noout -fingerprint -sha256 -enddate
+```
+
+Do not enter the code if the fingerprint differs. Use the SSH option if your browser cannot verify the certificate. Rerun setup after an IP change or near certificate expiry. Keep both ports off the public internet. Direct HTTP on port 8090 remains for monitoring. The dashboard data is visible to anyone who can reach it. Only actions require the code.
+
+### Local or SSH access
+
+Open `http://127.0.0.1:8090` on the host or run this on a remote computer and keep the terminal open.
 
 ```bash
 ssh -N -L 127.0.0.1:18090:127.0.0.1:8090 user@validator-host
 ```
 
-Keep the terminal open. Visit [the forwarded dashboard](http://127.0.0.1:18090) in your browser. Under **Ubuntu updates**, choose **Restart host**, enter the helper code and confirm. Never enter your sudo password in the dashboard. Direct LAN requests cannot trigger a reboot. Keep the dashboard port off the public internet.
+Visit [the forwarded dashboard](http://127.0.0.1:18090). Under **Ubuntu updates**, choose **Restart host**, enter the code and confirm.
 
-The helper checks all three clients again, stops validator, beacon and geth in order, and requests a reboot. It keeps containers and images intact. Reconnect the tunnel after boot and verify container status, peers, sync and new attestations. Docker restarts clients independently and does not guarantee readiness or startup order. See the [recovery notes](docs/TECHNICAL.md#reboot-helper).
+The helper checks all three clients again, stops validator, beacon and geth in order, and requests a reboot. It keeps containers and images intact. Reconnect after boot and verify container status, peers, sync and new attestations. Docker restarts clients independently and does not guarantee readiness or startup order. See the [recovery notes](docs/TECHNICAL.md#reboot-helper).
 
 ## Optional MEV-Boost
 
@@ -160,7 +182,7 @@ When upgrading from an older version, run the updated installer to migrate legac
 cd ~/validatorwatch && git pull --ff-only && bash install.sh
 ```
 
-Both paths leave the privileged host helper alone. If you use [Start or reboot](#start-a-stopped-container), run `sudo bash ops/enable-reboot.sh` from the checkout for initial setup, helper changes or container replacements. A routine dashboard update does not require re-registering unchanged clients.
+Compose alone skips helper setup. The installer offers [Start and reboot setup](#optional-host-reboot) again on each interactive run. Decline if nothing changed.
 
 Follow the logs:
 

@@ -109,9 +109,9 @@ def sections(data, private):
             rows.append((f"Missed 24h   {activity['missed']}/{activity['duties']} observed", "bold"))
         if activity:
             totals = activity["totals"]
-            rows += [(f"Blocks 30d   {totals.get('chosen',0)} scheduled  {totals.get('submitted',0)} submitted  "
+            rows += [(f"Blocks Max   {totals.get('chosen',0)} scheduled  {totals.get('submitted',0)} submitted  "
                       f"{totals.get('failed',0)} failed", ""),
-                     ("In sync committee: " + fmt(activity.get("sync")), "")]
+                     ("Sync committee: " + fmt(activity.get("sync")) + " active  Max: " + fmt(activity.get("committee_periods")) + " periods", "")]
             for event in activity["recent"]:
                 rows.append((time.strftime("%m-%d %H:%M UTC", time.gmtime(event["at"])) +
                              f"  {event['kind']} #{event['index']}", "warn" if event["kind"] == "failed" else "ok"))
@@ -119,24 +119,59 @@ def sections(data, private):
         yield card["title"], rows
     if not private:
         for wallet in containers.get("wallets", []):
+            eta = wallet.get("eta", {})
+            estimate = {"ready": "Target reached", "learning": "Learning (24h minimum)",
+                        "flat": "No net growth", "distant": "Over 100 years"}.get(eta.get("state"), "-")
+            if eta.get("state") == "estimate":
+                estimate = f"~{eta['days']:.1f} days, " + time.strftime("%Y-%m-%d UTC", time.gmtime(eta["at"]))
             yield "Fees", [(wallet["owners"], "bold"), (wallet["address"], ""),
                            (money(wallet.get("balance")), ""), (fmt(wallet.get("percent"), "%") +
-                            " toward 32M PLS  Remaining " + money(wallet.get("remaining")), "")]
+                            " toward 32M PLS  Remaining " + money(wallet.get("remaining")), ""), ("ETA " + estimate, "")]
         for card in cards:
             if card.get("logs"):
                 yield card["title"] + " logs", [(row["text"], {"error":"crit", "warn":"warn"}.get(row.get("level")))
                                                 for row in reversed(card["logs"])]
 
 
-def pages(data, private, width, height):
+def pages(data, private, width, height, *, columns=True):
     # Wrap at the actual terminal boundary and reserve title, clock and controls.
     width, room = max(1, width - 1), max(1, height - 3)
     result = []
-    for title, rows in sections(data, private):
-        lines = [(part, level) for line, level in rows
-                 for part in textwrap.wrap(clean(line), width, replace_whitespace=False)]
+    groups = list(sections(data, private))
+
+    def wrap(rows, limit):
+        return [(part, level) for line, level in rows
+                for part in textwrap.wrap(clean(line), limit, replace_whitespace=False)]
+
+    # Pack an overview and validator together when possible. Preserve each
+    # column's colors and measure after wrapping, including long alerts.
+    if len(groups) > 1 and groups[1][0] != "Fees" and not groups[1][0].endswith(" logs") and width >= 77 and columns:
+        a, b = groups[:2]
+        left = max(38, min(width - 41, max(len(clean(t)) for t, _ in a[1])))
+        best = None
+        for split in dict.fromkeys(((width-3)//2, left, (width-3)*45//100, (width-3)*55//100)):
+            first, second = wrap(a[1], split), wrap(b[1], width - split - 3)
+            size = max(len(first), len(second))
+            if size + 1 <= room and (best is None or size < best[0]):
+                best = size, split, first, second
+        if best:
+            size, split, first, second = best
+            lines = []
+            for i in range(-1, size):
+                l, lc = (clean(a[0])[:split], "bold") if i < 0 else first[i] if i < len(first) else ("", "")
+                r, rc = (clean(b[0])[:width-split-3], "bold") if i < 0 else second[i] if i < len(second) else ("", "")
+                lines.append((l.ljust(split) + " | " + r, (split, lc, rc)))
+            result.append(("Monitor", lines))
+            groups = groups[2:]
+
+    for title, rows in groups:
+        title = clean(title)
+        lines = wrap(rows, width)
+        if result and len(result[-1][1]) + len(lines) + 1 <= room:
+            result[-1][1].extend([(title[:width], "bold"), *lines])
+            continue
         for offset in range(0, len(lines), room):
-            result.append((clean(title), lines[offset:offset+room]))
+            result.append((title, lines[offset:offset+room]))
     return result
 
 
@@ -192,10 +227,10 @@ def interactive(screen, port, private):
         summary = data["summary"] if data else {}
         screen.erase()
 
-        def draw(y, text, level=""):
+        def draw(y, text, level="", x=0):
             if 0 <= y < h and w > 1:
                 try:
-                    screen.addnstr(y, 0, clean(text), w - 1, colors.get(level, 0))
+                    screen.addnstr(y, x, clean(text), w - 1 - x, colors.get(level, 0))
                 except curses.error:
                     pass  # A resize can occur during drawing.
 
@@ -207,7 +242,13 @@ def interactive(screen, port, private):
             stamp = time.strftime("%H:%M:%S local  ") if w >= 45 else ""
             draw(1, stamp + time.strftime("%H:%M UTC", time.gmtime()) + (" PRIVATE" if private else " VISIBLE"))
             for y, (line, level) in enumerate(rows, 2):
-                draw(y, line, level)
+                if isinstance(level, tuple):
+                    split, lc, rc = level
+                    draw(y, line[:split], lc)
+                    draw(y, "|", "", split+1)
+                    draw(y, line[split+3:], rc, split+3)
+                else:
+                    draw(y, line, level)
             draw(h-1, "q quit  <> page  p privacy  Arrows/Space/Tab cycle  r refresh" if w >= 61
                  else "q quit <> page p hide" if not private else "q quit <> page p show", "bold")
         screen.refresh()
@@ -241,7 +282,7 @@ def main():
         except Exception:
             sys.exit(f"Cannot read ValidatorWatch on 127.0.0.1:{args.port}")
         print("ValidatorWatch |", clean(data["summary"].get("title", "-")), clean(data.get("generated_at", "")))
-        for title, rows in pages(data, not args.show, shutil.get_terminal_size().columns, 100000):
+        for title, rows in pages(data, not args.show, shutil.get_terminal_size().columns, 100000, columns=False):
             print("==", title, "==")
             for line, _ in rows:
                 print(line)

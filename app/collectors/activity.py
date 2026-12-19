@@ -1,4 +1,5 @@
 """Small local observation history. No public keys, addresses or raw logs are stored."""
+import hashlib
 import os
 import sqlite3
 import time
@@ -19,11 +20,47 @@ def forecast(samples):
     return {"state": "growing", "per_day": rate, "days": samples[-1][1] / rate}
 
 
+def wallet_forecast(db, wallet, now):
+    """Project net balance growth including transfers, using at most 30 days."""
+    if wallet.get("balance") is None:
+        return
+    # Keep separate histories when a configured address changes. This digest
+    # avoids storing raw addresses but does not make public balances anonymous.
+    key = hashlib.sha256(wallet["address"].lower().encode()).hexdigest()
+    db.execute("INSERT OR IGNORE INTO observations VALUES(?, 'balance', ?, ?, 0, ?)",
+               (key, now // 3600, wallet["balance"], now))
+    start, first, count = db.execute(
+        "SELECT seen,value,count(*) OVER () FROM observations WHERE client=? AND kind='balance' "
+        "ORDER BY seen LIMIT 1",
+        (key,)).fetchone()
+    if wallet["ready"]:
+        wallet["eta"] = {"state": "ready"}
+        return
+    span = (now - start) / DAY
+    if span < 1 or count < 18:
+        wallet["eta"] = {"state": "learning"}
+        return
+    rate = (wallet["balance"] - first) / span
+    if rate <= 0:
+        wallet["eta"] = {"state": "flat"}
+        return
+    days = wallet["remaining"] / rate
+    if days > 36525:
+        wallet["eta"] = {"state": "distant"}
+        return
+    wallet["eta"] = dict(state="estimate", per_day=rate, window_days=span,
+                         days=days, at=now + round(days * DAY))
+
+
 def update(db, host, containers, now):
     db.execute("""CREATE TABLE IF NOT EXISTS observations (
         client TEXT, kind TEXT, idx INTEGER, value REAL, total REAL, seen INTEGER,
         PRIMARY KEY(client,kind,idx))""")
-    db.execute("DELETE FROM observations WHERE seen < ?", (now - 30 * DAY,))
+    # Rare duty events survive for the lifetime of this volume.
+    db.execute("DELETE FROM observations WHERE kind IN ('votes','disk','balance') AND seen < ?",
+               (now - 30 * DAY,))
+    for wallet in containers.get("wallets", []):
+        wallet_forecast(db, wallet, now)
     for disk in host.get("disks", []):
         if disk.get("scope") != "host" or disk.get("free_gb") is None:
             continue
@@ -65,7 +102,9 @@ def update(db, host, containers, now):
         last = {}
         totals = {}
         recent = []
+        periods = 0
         for kind, idx, value, seen in events:
+            periods += int(kind == "committee")
             event = dict(kind=kind, index=idx, count=int(value), at=seen)
             last.setdefault(kind, event)
             totals[kind] = totals.get(kind, 0) + int(value)
@@ -74,7 +113,7 @@ def update(db, host, containers, now):
         card["activity"] = dict(
             samples=len(rows), missed=int(sum(x[1] for x in rows)), duties=int(sum(x[2] for x in rows)),
             history=[dict(epoch=i, missed=int(v), duties=int(t)) for i, v, t in rows if v][:12],
-            totals=totals, last=last, recent=recent, sync=sync)
+            totals=totals, last=last, recent=recent, sync=sync, committee_periods=periods)
 
 
 def collect(host, containers):

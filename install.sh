@@ -182,3 +182,36 @@ offer_mev() {
   )
 }
 offer_mev || echo "MEV check or setup failed. Check ss, curl, Docker and ~/mev-boost." >&2
+
+# Never request sudo for an unattended update or a declined prompt. Ask again
+# on every interactive run so new Docker IDs can be registered deliberately.
+offer_controls() {
+  local reply address
+  local -a addresses=() options=(--always)
+  [[ -t 0 ]] || return 0
+  echo "Host controls register the current containers and set geth, beacon and validator to restart=always."
+  echo "These clients can start on Docker restart or boot. Verify no other machine is signing these keys."
+  read -r -p "Install/update Start and Restart controls with sudo? [y/N] " reply || return 0
+  case "$reply" in y|Y|yes|YES|Yes) ;; *) echo "Keeping existing settings."; return 0 ;; esac
+  if [[ "$port" != 8091 ]] && command -v openssl >/dev/null && command -v ip >/dev/null; then
+    mapfile -t addresses < <(python3 -I ops/setup_lan.py --list)
+  fi
+  if (( ${#addresses[@]} )); then
+    printf 'Available private addresses: %s\n' "${addresses[@]}"
+    read -r -p "Enable direct LAN HTTPS on port 8091? [y/N, No selects local/SSH only] " reply || return 0
+    case "$reply" in
+      y|Y|yes|YES|Yes)
+        read -r -p "Host address including prefix [${addresses[0]}]: " address || return 0
+        options+=(--lan "${address:-${addresses[0]}}")
+        ;;
+      *) options+=(--local) ;;
+    esac
+  else
+    echo "LAN setup unavailable. Check openssl, ip, a private IPv4 address and HTTP port (8091 is reserved for HTTPS)."
+    echo "Keeping any existing LAN configuration."
+  fi
+  sudo bash ops/enable-reboot.sh "${options[@]}" || return 1
+  # Reload only the monitoring container to pick up the TLS configuration.
+  docker compose restart validatorwatch || return 1
+}
+offer_controls || echo "Host setup incomplete. Check the messages above and verify Docker restart policies." >&2
