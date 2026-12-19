@@ -400,3 +400,6 @@ body.page.down :is(.banner, .card, .strip) {
 .verified h3 { font-size: 1.1rem; font-weight: 650; }
 .verified .cards { margin-top: .8rem; }
 .verified .label:not(:first-child) { margin-top: 1rem; }
+
+.scan-progress { margin: .8rem 0; font-variant-numeric: tabular-nums; }
+.scan-progress progress { display: block; width: 100%; height: .6rem; accent-color: var(--ok); }

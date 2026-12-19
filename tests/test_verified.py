@@ -113,3 +113,23 @@ def test_identify_uses_local_roster_and_finalized_boundary(monkeypatch):
     list(responses.values())[-1].pop()
     with pytest.raises(v.Unavailable):
         v.identify(responses.__getitem__)
+
+
+def test_progress_measures_elapsed_speed_and_resets():
+    scan = v.Scan(sqlite3.connect(":memory:"), None, dict(info(), end=101))
+    pace = v.Pace()
+    scan.state["blocks"] = [92, 101]
+    result = pace.progress(scan, {}, 0)
+    assert result["blocks"]["percent"] == 10 and "eta" not in result["blocks"]
+    assert "eta" not in result["vote"]
+    scan.state["blocks"] = [82, 101]
+    result = pace.progress(scan, {}, 120, resting=True)
+    assert result["blocks"]["eta"] == 960 and "16m" in result["blocks"]["label"]
+    assert "Between batches" in result["blocks"]["label"]
+    private = redacted(dict(host={},chain={},network={},containers=dict(containers=[],verified=dict(progress=result))))
+    hidden = private["containers"]["verified"]["progress"]["blocks"]
+    assert hidden["percent"] == 20 and "total" not in hidden and "done" not in hidden
+    assert "eta" not in pace.progress(scan, {"blocks":"unavailable"}, 121)["blocks"]
+    assert "eta" not in pace.progress(scan, {}, 150)["blocks"]
+    scan.state.update(blocks=[2,101], sync=[1,50], included=6)
+    assert all(row["state"] == "complete" for row in pace.progress(scan, {}, 180).values())

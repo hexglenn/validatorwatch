@@ -99,7 +99,7 @@
               <button type="button" :disabled="rebootBusy || data?.update_status === 'running'" @click="$refs.rebootDialog.showModal()">Restart host…</button>
             </div>
             <p class="hint" role="status" x-text="rebootMessage"></p>
-            <p class="hint" role="status" x-text="({running:'Installing updates…',completed:'Last upgrade completed. Pending counts may take time to refresh.',failed:'Upgrade failed. Check sudo journalctl -u validatorwatch-updates.service'})[data?.update_status] || ''"></p>
+            <p class="hint" role="status" x-text="({running:'Installing updates…',failed:'Upgrade failed. Check sudo journalctl -u validatorwatch-updates.service'})[data?.update_status] || ''"></p>
           </div>
           <dialog x-ref="updateDialog" class="restart-dialog" @close="$refs.updateCode.value = ''">
             <form @submit.prevent="installUpdates()">
@@ -241,6 +241,11 @@
                     <p class="figure" x-text="verified()[item[0]]?.[item[2]]?.[2] ?? '—'"></p>
                     <p class="hint" x-show="verified()[item[0]]" x-text="'30 days · ' + (verified()[item[0]]?.[item[2]]?.[0] ?? '—') + '   /   365 days · ' + (verified()[item[0]]?.[item[2]]?.[1] ?? '—')"></p>
                     <p class="hint" x-show="item[0] === 'blocks'" x-text="'Missed proposals · ' + (verified().blocks?.miss?.[2] ?? 'Unavailable')"></p>
+                    <div class="scan-progress" x-show="verified().progress?.[item[0]]">
+                      <progress max="100" :value="verified().progress?.[item[0]]?.percent ?? 0"
+                                :aria-label="item[1] + ' history checked'"></progress>
+                      <p class="hint" x-text="verified().progress?.[item[0]]?.label"></p>
+                    </div>
                     <p class="hint" x-text="coverage(verified()[item[0]])"></p>
                     <p class="hint level-warn" x-text="verified().errors?.[item[0]] || ''"></p>
                   </article>
@@ -251,6 +256,8 @@
                   <p class="label">First attestation included</p>
                   <p x-text="hidden ? 'Hidden' : verified().first_inclusion ? chainDate(verified().first_inclusion) : 'Not yet verified'"></p>
                   <p class="hint" x-show="!hidden && !verified().first_inclusion && verified().vote_through" x-text="'Checked through ' + chainDate(verified().vote_through)"></p>
+                  <p class="hint" x-show="verified().progress?.vote?.state !== 'complete' && !verified().errors?.vote"
+                     x-text="verified().progress?.vote?.label"></p>
                   <p class="hint level-warn" x-text="verified().errors?.vote || ''"></p>
                 </article>
               </div>

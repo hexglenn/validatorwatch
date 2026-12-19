@@ -201,7 +201,7 @@ def main():
                 print("busy", flush=True)
                 return
             if updating:
-                if not available or not Path("/usr/bin/apt-get").is_file():
+                if not available or not Path("/usr/bin/apt").is_file():
                     print("unsupported", flush=True)
                     return
                 run(SYSTEMCTL, "--no-block", "start", UPDATE_UNIT)

@@ -156,6 +156,12 @@ def sections(data, private):
                         rows.append(("Missed proposals: " + str(window.get("miss", [None,None,"Unavailable"])[2]), ""))
                 else:
                     rows.append((label + " pending", ""))
+                progress = verified.get("progress", {}).get(kind)
+                if progress:
+                    rows.append((progress["label"], "ok" if progress["state"] == "complete" else "accent"))
+            vote = verified.get("progress", {}).get("vote")
+            if vote and vote["state"] != "complete":
+                rows.append(("First inclusion: " + vote["label"], "accent"))
             if not private:
                 rows.extend([("Activation " + date(verified.get("activation")), ""),
                              ("First inclusion " + date(verified.get("first_inclusion")), "")])

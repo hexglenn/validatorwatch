@@ -193,6 +193,10 @@ def redacted(snapshot: dict) -> dict:
     containers["error"] = None
     # The activation and first inclusion dates are personal history.
     for window in ("blocks", "sync"):
+        # Exact eligible epoch counts can reveal an activation date.
+        progress = containers.get("verified", {}).get("progress", {}).get(window, {})
+        progress.pop("total", None)
+        progress.pop("done", None)
         section = containers.get("verified", {}).get(window, {})
         for field in ("start", "end", "complete"):
             section.pop(field, None)

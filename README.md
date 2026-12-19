@@ -173,11 +173,13 @@ The web dashboard and terminal details show local submissions and finalized chai
 - **First attestation included** gives the time of the earliest finalized block found carrying a vote by any of these keys, starting at activation. It can differ from when the validator sent the vote.
 - Check the range under each count. The 30-day, 365-day and overall counts include only the part actually checked. Private mode shows duration instead of personal dates. Older historical states and duties may be unavailable on a pruned node.
 
+Each history card shows scan progress and the range checked. The ETA uses up to 15 minutes of measured speed, including pauses between batches. It appears after at least one minute and three completed units. The first inclusion search has no predictable end and shows its status instead.
+
 Progress and matching duties persist in `/data/activity.sqlite3.beacon` in the existing named volume. Updates resume on restart. The first scan can take days or longer. Changing networks or the activated key set starts a separate history. See [scan details](docs/TECHNICAL.md#finalized-beacon-history).
 
 ## Install host updates
 
-On an APT host with controls enabled, refresh the helper with `sudo bash ops/enable-reboot.sh` after pulling this version. **Install updates** appears before **Restart host** over configured LAN HTTPS or loopback. Confirm with the same host code. The fixed systemd job runs APT update and upgrade without removals, keeps existing configuration files on conflict, and never requests a reboot. Package scripts may restart Docker or other services and interrupt voting. Schedule maintenance accordingly. Start and reboot requests are blocked while updates run. Check `sudo journalctl -u validatorwatch-updates.service` for results if disconnected. Pending counts use the host cache and may lag.
+On an APT host with controls enabled, refresh the helper with `sudo bash ops/enable-reboot.sh` after pulling this version. **Install updates** appears before **Restart host** over configured LAN HTTPS or loopback. Confirm with the same host code. The systemd job runs `apt update` then `apt upgrade -y` as root. It fails on index download errors and keeps existing configuration files on conflict. New dependencies are allowed. Packages requiring removals stay back. A successful upgrade clears the status message. Linux’s reboot-required marker triggers a Notice and the host never reboots automatically from this action. Package scripts may restart Docker or other services and interrupt voting. Schedule maintenance accordingly. Start and reboot requests are blocked while updates run. Check `sudo journalctl -u validatorwatch-updates.service` for results if disconnected. Pending counts use the host cache and may lag.
 
 ## Start a stopped container
 

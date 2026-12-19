@@ -1,5 +1,6 @@
 """Incremental, local-only finalized Beacon history. No Docker log dependency."""
 import asyncio
+from collections import deque
 import hashlib
 import http.client
 import json
@@ -276,17 +277,92 @@ class Scan:
         return result
 
 
-def batch(path, url, stop):
+def progress_label(row):
+    """Use the same approximate durations in the terminal and browser."""
+    state = row["state"]
+    if state == "complete":
+        return "Up to date"
+    if state == "retry":
+        return "Waiting to retry"
+    label = "Scanning..." if state == "scanning" else "Between batches"
+    if "percent" not in row:
+        return label
+    label += f"  {min(99.9, row['percent']):.1f}%"
+    seconds = row.get("eta")
+    if seconds is None:
+        return label + "  |  Measuring speed"
+    minutes = max(1, round(seconds / 60))
+    if minutes >= 1440:
+        duration = f"{minutes//1440}d {minutes%1440//60}h"
+    elif minutes >= 60:
+        duration = f"{minutes//60}h {minutes%60}m"
+    else:
+        duration = f"{minutes}m"
+    return label + "  |  ~" + duration + " left"
+
+
+class Pace:
+    """Time actual completed work across batches, including the polling pauses."""
+    def __init__(self):
+        self.scope = None
+        self.samples = {}
+
+    def progress(self, scan, errors, now, resting=False):
+        if scan.scope != self.scope:
+            self.scope = scan.scope
+            self.samples.clear()
+        result = {}
+        for kind in ("blocks", "sync"):
+            first, last = scan.info["start"], scan.info["end"]
+            if kind == "sync":
+                first = max(first, scan.info["fork"]) // scan.period
+                last //= scan.period
+            total = max(0, last - first + 1)
+            lo, hi = scan.state.get(kind, (last+1, last))
+            done = max(0, min(last, hi) - max(first, lo) + 1)
+            state = ("retry" if kind in errors else "complete" if done == total
+                     else "waiting" if resting else "scanning")
+            row = result[kind] = dict(state=state, done=done, total=total)
+            history = self.samples.setdefault(kind, deque())
+            if state in ("retry", "complete"):
+                history.clear()
+                continue
+            # Keep a fifteen-minute rolling rate. A restart, change of keys,
+            # or inaccessible history needs fresh measurements before an ETA.
+            while history and now - history[0][0] > 900:
+                history.popleft()
+            history.append((now, done))
+            elapsed = now - history[0][0]
+            gained = done - history[0][1]
+            if elapsed >= 60 and gained >= 3:
+                row["eta"] = round((total-done) * elapsed / gained)
+        # The first matching inclusion may occur in any future checked block.
+        # There is no known amount of work remaining for this search.
+        result["vote"] = dict(state="retry" if "vote" in errors else
+                              "complete" if "included" in scan.state else
+                              "waiting" if resting else "scanning")
+        for row in result.values():
+            if row.get("total"):
+                row["percent"] = 100 * row["done"] / row["total"]
+            row["label"] = progress_label(row)
+        return result
+
+
+def batch(path, url, stop, pace):
     """All network work is off the request path. Pause each unavailable lane independently."""
-    global latest
     api = Local(url, stop)
     info = identify(api)
     with closing(sqlite3.connect(path, timeout=3)) as db:
         scan = Scan(db, api, info)
         errors = {}
-        latest = scan.report(time.time())
+        def publish(resting=False):
+            global latest
+            latest = dict(scan.report(time.time()), errors=errors.copy(),
+                          progress=pace.progress(scan, errors, time.monotonic(), resting))
+
+        publish()
         deadline = time.monotonic() + 240
-        for turn in range(240):
+        for _ in range(240):
             progress = False
             for lane in ("blocks", "sync", "vote"):
                 if stop.is_set():
@@ -299,8 +375,7 @@ def batch(path, url, stop):
                     # In particular, a pruned state is never counted as zero.
                     errors[lane] = "History unavailable · will retry"
             done = not progress or time.monotonic() >= deadline
-            if turn % 5 == 0 or done:
-                latest = dict(scan.report(time.time()), errors=errors.copy())
+            publish(resting=done)
             if done:
                 return
 
@@ -313,10 +388,12 @@ async def monitor(settings):
         return
     path = os.environ["HISTORY_PATH"] + ".beacon"
     stop = threading.Event()
+    pace = Pace()
+    latest = {"status": "Connecting to local Beacon node…"}
     try:
         while True:
             try:
-                await asyncio.to_thread(batch, path, settings.beacon_api, stop)
+                await asyncio.to_thread(batch, path, settings.beacon_api, stop, pace)
             except Unavailable as exc:
                 latest = {"status": str(exc)}
             except Exception:
