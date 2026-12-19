@@ -188,6 +188,10 @@ def build_summary(host: dict, containers: dict, network: dict, chain: dict) -> d
         if disk.get("scope") != "host":
             continue
         levels.append(disk.get("level") or UNKNOWN)
+        forecast = disk.get("forecast") or {}
+        if forecast.get("days", 999) <= 14:
+            alerts.append(f"{disk.get('label') or 'Disk'} may fill within 14 days")
+            levels.append(WARN)
         used = disk.get("used_pct")
         if isinstance(used, (int, float)) and used >= 85:
             label = disk.get("label") or "Disk"
@@ -196,6 +200,12 @@ def build_summary(host: dict, containers: dict, network: dict, chain: dict) -> d
     if host.get("error"):
         notes.append(str(host["error"]))
 
+    ad = network.get("advertisement", {})
+    if ad.get("state") == "mismatch" and not ad.get("ignored"):
+        alerts.append("Beacon advertised IP differs from public IP")
+        levels.append(WARN)
+    if containers.get("history_error"):
+        notes.append("Activity history unavailable. Check the data volume.")
     if host.get("maintenance", {}).get("reboot"):
         alerts.append("Ubuntu recommends a reboot")
         levels.append(WARN)

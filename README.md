@@ -58,7 +58,7 @@ After you edit `.env`, run the update command below. Every other setting, includ
 
 ## Validator activity
 
-Use **Light** or **Dark** to switch themes. **Hide info** requests a redacted snapshot without the hostname, LAN addresses, public IP history, DDNS, container logs or disk paths. Both preferences persist in this browser. Hide the browser address bar separately when sharing your screen. Anyone who can reach the dashboard can still request the regular API.
+Use **Light** or **Dark** to switch themes. **Hide info** requests a redacted snapshot without the hostname, LAN addresses, public IP history, advertised IP, fee recipient addresses and balances, DDNS, container logs or disk paths. Both preferences persist in this browser. Hide the browser address bar separately when sharing your screen. Anyone who can reach the dashboard can still request the regular API.
 
 The scheduled count comes from Prysm’s latest epoch schedule. With one validator client the dashboard checks local Prysm metrics on port 8081. When the active and exiting counts match the schedule, it shows scheduled / reported keys and separates pending, deposited and unknown keys. A missing or inconsistent reading leaves only the scheduled count. Set `EXPECTED_VALIDATORS` in `.env` to override the denominator, including for multiple clients. Assigned duties alone cannot confirm that each validator signed.
 
@@ -67,6 +67,22 @@ The banner shows **Healthy**, **Warning**, **Down** or **Unknown**. Ubuntu’s r
 **Net balance since launch** can fall when rewards are withdrawn. Daily voting rewards, APR and APY use only attestation rewards minus penalties from complete recent epochs. These estimates exclude proposals, sync committees, execution fees and MEV. A dash means unavailable. See [calculation details](docs/TECHNICAL.md#pulsechain-readings).
 
 USD values use a recent PLS quote from CoinGecko or a WPLS/USDC estimate from DEX Screener. The card shows the source and time. These are current conversions, including for the historical balance change. Set `PLS_USD=off` to disable public price requests.
+
+## Fee recipients and network checks
+
+**Fee recipients** shows progress toward 32,000,000 PLS for each distinct `--suggested-fee-recipient` in the beacon and validator Docker arguments. A shared address gets one progress bar. The balance comes from synced local geth on PulseChain mainnet. It includes all funds in the account. Withdrawals can go to a separate address, and validator-specific overrides may route fees elsewhere. Allow extra PLS for gas. The dashboard never initiates a deposit.
+
+**Public IP** compares the current IPv4 with the beacon’s `--p2p-host-ip` or, if absent, the IPv4 records for `--p2p-host-dns`. A match on any record is enough. **Ignore this mismatch** clears just that warning in this browser. Choose **Restore IP warning** to undo it. A changed address or dashboard service restart resets the acknowledgement.
+
+## Duty history and disk forecasts
+
+Docker Compose enables background sampling even while the browser is closed. Open the dashboard to see brief celebrations for newly detected proposer selections and sync committee membership. Reduced motion settings are respected.
+
+- **Missed attestations** shows exact misses in complete observed epochs over the last 24 hours. Expand recent misses for the epoch breakdown. Gaps in monitoring or incomplete logs can reduce coverage.
+- **Block proposals** tracks scheduled, submitted and explicitly failed proposals over 30 days. Submission alone cannot prove the block was accepted. **Sync committee** needs per-account Prysm metrics. Times show when ValidatorWatch first observed each event.
+- **Disk free** estimates time remaining from up to seven days of readings. It needs at least 24 hours of data and warns when a disk could fill within 14 days. Large downloads or cleanup can temporarily skew the trend.
+
+See [collection and retention details](docs/TECHNICAL.md#local-observations).
 
 ## Optional host reboot
 

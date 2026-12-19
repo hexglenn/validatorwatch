@@ -17,6 +17,65 @@ function dashboard() {
     hidden: false,
     light: false,
     requestId: 0,
+    ignoredIP: "",
+    celebration: "",
+    seenEvents: new Set(),
+    celebrationTimer: null,
+
+    setIgnore(id) {
+      this.ignoredIP = id || "";
+      try { localStorage.setItem("vw-ignore", this.ignoredIP); } catch {}
+      this.refresh();
+    },
+    advertisedLine() {
+      const ad = this.net().advertisement || {};
+      const label = {unset:"No advertised IPv4 configured", unknown:"Public IP unavailable", unresolved:"Beacon DNS lookup unavailable",
+        match:"Advertised IP matches", mismatch:ad.ignored ? "IP mismatch ignored" : "Advertised IP differs"};
+      return (label[ad.state] || "Advertisement unavailable") + (ad.ip ? " · " + ad.ip : "");
+    },
+    forecastLine(f) {
+      if (!f) return "Forecast unavailable";
+      if (f.state === "learning") return "Forecast needs 24h of readings";
+      if (f.state === "stable") return "No net disk growth";
+      const days = f.days < 1 ? "<1 day" : f.days > 365 ? ">1 year" : Math.ceil(f.days) + " days";
+      return "Full in ~" + days + " · " + f.per_day.toFixed(2) + " GiB/day";
+    },
+    since(event) {
+      if (!event) return "None observed";
+      const mins = Math.max(0, Math.floor((Date.now()/1000 - event.at)/60));
+      return mins < 1 ? "Just now" : mins < 60 ? mins + "m ago" :
+        mins < 1440 ? Math.floor(mins/60) + "h " + mins%60 + "m ago" : Math.floor(mins/1440) + "d ago";
+    },
+    dutyName(event) {
+      const labels = {chosen:"Proposer selected · epoch ", submitted:"Block submitted · slot ",
+        failed:"Proposal failed · slot ", committee:"Sync committee · period "};
+      return labels[event.kind] + event.index;
+    },
+    celebrate() {
+      const notices = [];
+      for (const client of this.clients()) {
+        const m = client.prysm || {};
+        for (const kind of ["chosen", "committee"]) {
+          const event = client.activity?.last?.[kind];
+          if (!event || Date.now()/1000 - event.at > 120) continue;
+          if (kind === "chosen" && m.epoch !== event.index) continue;
+          if (kind === "committee" && !client.activity?.sync) continue;
+          const key = "vw-" + client.id + "-" + kind;
+          const id = String(event.index);
+          if (this.seenEvents.has(key + id)) continue;
+          this.seenEvents.add(key + id);
+          try {
+            if (localStorage.getItem(key) === id) continue;
+            localStorage.setItem(key, id);
+          } catch {}
+          notices.push(kind === "chosen" ? "Selected to propose a block!" : "Sync committee duty detected!");
+        }
+      }
+      if (!notices.length) return;
+      this.celebration = notices.join(" · ");
+      clearTimeout(this.celebrationTimer);
+      this.celebrationTimer = setTimeout(() => { this.celebration = ""; }, 8500);
+    },
     rebootBusy: false,
     rebootMessage: "",
 
@@ -49,6 +108,7 @@ function dashboard() {
 
     start() {
       try {
+        this.ignoredIP = localStorage.getItem("vw-ignore") || "";
         this.hidden = localStorage.getItem("vw-private") === "1";
         this.light = localStorage.getItem("vw-light") === "1";
       } catch { /* Private browsing can disable storage. */ }
@@ -123,11 +183,15 @@ function dashboard() {
       const ctrl = new AbortController();
       const killer = setTimeout(() => ctrl.abort(), 12000);
       try {
-        const res = await fetch(this.hidden ? "/api/status?private=true" : "/api/status", { signal: ctrl.signal, cache: "no-store" });
+        const url = new URL("/api/status", location.origin);
+        if (this.hidden) url.searchParams.set("private", "true");
+        if (this.ignoredIP) url.searchParams.set("ignore", this.ignoredIP);
+        const res = await fetch(url, { signal: ctrl.signal, cache: "no-store" });
         if (!res.ok) throw new Error("HTTP " + res.status);
         const snapshot = await res.json();
         if (id !== this.requestId) return;
         this.data = snapshot;
+        this.celebrate();
         this.error = "";
         this.updatedAt = Date.now();
         this.refreshSeconds = this.data.refresh_seconds || 10;

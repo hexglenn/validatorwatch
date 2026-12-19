@@ -38,6 +38,7 @@ services:
       HTTP_TIMEOUT: ${HTTP_TIMEOUT:-4}
       LOG_LINES: ${LOG_LINES:-25}
       DDNS_HOSTNAME: ${DDNS_HOSTNAME:-}
+      HISTORY_PATH: /data/activity.sqlite3
       WAN_STATE_PATH: ${WAN_STATE_PATH:-/data/wan.json}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro

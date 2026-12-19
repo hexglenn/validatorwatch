@@ -357,3 +357,14 @@ The browser requires a loopback URL, exact same-origin POST and confirmation hea
 The helper serializes requests and checks that docker.service is enabled, each required container is running, auto-removal is disabled, and its [restart policy](https://docs.docker.com/engine/containers/start-containers-automatically/) is always. The checks cannot prove boot success. The stop timeouts are 180, 180 and 300 seconds respectively. Docker can force termination after a timeout. A failed stop or unexpected exit code aborts the reboot and triggers a best-effort restart in reverse order. MEV-Boost follows its own Docker restart policy during host shutdown.
 
 An accepted request means the preflight succeeded. In case of interruption, inspect `sudo journalctl -u 'validatorwatch-reboot@*' --since '30 minutes ago'` and `sudo docker ps -a` before retrying. Verify execution and consensus sync before resuming signing. Never start a duplicate validator with the same keys.
+
+
+## Local observations
+
+Compose sets `HISTORY_PATH=/data/activity.sqlite3` on the existing validatorwatch-data volume. Without this variable the background sampler and history are off. With it, FastAPI shares overlapping status requests and samples again about a minute after each background collection. This includes the normal external IP, connectivity and enabled quote checks. Each observation stores a client or disk label, event type, epoch/slot/period or hour, aggregate values and first observation time. No raw logs, public keys or fee addresses are written to this table. Rows expire after 30 days. Removing the volume loses history.
+
+Prysm collection reads up to 20,000 recent lines from the last three epochs. Count a missed vote only when both source and target are false, all expected unique individual rows have flags, and an aggregate closes the epoch. Repeated polls update the same row. Proposer schedules use proposerCount by epoch. Submission and explicit failure messages use slots. The current committee gauge is counted for active and exiting accounts only, once per 256-epoch period for celebrations. One validator metrics endpoint must agree with the schedule. A newly started monitor can first observe an existing duty mid-period. Short outages or truncated logs can hide events. No chain finality or monetary reward is inferred from a selection.
+
+Disk readings use the first available sample each UTC hour. A least-squares line estimates GiB consumed per day from at least 18 observations spanning a full day. A flat or rising free-space trend has no predicted exhaustion date.
+
+Wallet lookup groups case-insensitive addresses and batches eth_chainId and eth_getBalance at latest over local IPC or loopback HTTP. Only chain ID 369 is accepted. Balances are divided by 10^18. Missing readings remain unavailable. The DNS check caches answers for 60 seconds. The IP warning uses a random token scoped to the current pair so browser storage needs no IP address.

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+from contextlib import asynccontextmanager, suppress
 from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
@@ -12,6 +14,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__, reboot
+from app.collectors import activity, recipients
 from app.collectors.chain import collect_chain
 from app.collectors.containers import collect_containers
 from app.collectors.host import collect_host
@@ -22,7 +25,30 @@ from app.text import short_error
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 
-app = FastAPI(title="ValidatorWatch", version=__version__)
+async def _monitor():
+    # Continue recording even while all browsers are closed.
+    while True:
+        try:
+            await status()
+        except Exception:
+            import logging
+            logging.exception("History sampling failed")
+        await asyncio.sleep(60)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    worker = asyncio.create_task(_monitor()) if os.getenv("HISTORY_PATH") else None
+    try:
+        yield
+    finally:
+        if worker:
+            worker.cancel()
+            with suppress(asyncio.CancelledError):
+                await worker
+
+
+app = FastAPI(title="ValidatorWatch", version=__version__, lifespan=lifespan)
 
 _status_task: asyncio.Task | None = None
 _status_guard = asyncio.Lock()
@@ -70,6 +96,8 @@ async def _snapshot() -> dict:
             "ddns": {"configured": False, "level": "unknown"},
         }
         chain = {}
+    await recipients.enrich(containers, network, chain)
+    await asyncio.to_thread(activity.collect, host, containers)
     return {
         "reboot_enabled": reboot.installed(),
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -87,14 +115,19 @@ app.post("/api/reboot", status_code=202)(reboot.request_reboot)
 
 
 @app.get("/api/status")
-async def status(private: bool = False) -> dict:
+async def status(private: bool = False, ignore: str = "") -> dict:
     # Overlapping browsers share one collection. The next poll starts fresh.
     global _status_task
     async with _status_guard:
         if _status_task is None or _status_task.done():
             _status_task = asyncio.create_task(_snapshot())
         task = _status_task
-    snapshot = await task
+    snapshot = await asyncio.shield(task)
+    ad = snapshot["network"].get("advertisement", {})
+    if ignore and ad.get("id") == ignore:
+        snapshot = deepcopy(snapshot)
+        snapshot["network"]["advertisement"]["ignored"] = True
+        snapshot["summary"] = build_summary(*(snapshot[k] for k in ("host", "containers", "network", "chain")))
     return redacted(snapshot) if private else snapshot
 
 
@@ -106,6 +139,8 @@ def redacted(snapshot: dict) -> dict:
     for i, disk in enumerate(host.get("disks", [])):
         disk.update(path=f"Disk {i+1}", label="Disk", note=None)
     network["wan"] = {}
+    network.get("advertisement", {}).pop("ip", None)
+    containers["wallets"] = []
     network["ddns"] = {"configured": False}
     containers["error"] = None
     for card in containers["containers"]:

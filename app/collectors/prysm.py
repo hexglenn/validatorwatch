@@ -35,6 +35,7 @@ def integer(value):
 def parse(lines, history=None):
     """Use schedules for counts and cumulative summaries for alerts. Keep recent deltas."""
     count = epoch = batch = None
+    schedules, proposals, misses = {}, {}, {}
     launch = {}
     latest_inclusion = None
     groups = defaultdict(dict)
@@ -43,7 +44,15 @@ def parse(lines, history=None):
         match = re.search(r"Schedule for epoch (\d+)", line)
         if match:
             epoch = integer(match[1])
-            count = integer(dict(FIELD.findall(line)).get("attesterCount"))
+            fields = dict(FIELD.findall(line))
+            count = integer(fields.get("attesterCount"))
+            assigned = integer(fields.get("proposerCount"))
+            if epoch is not None and assigned:
+                schedules[epoch] = assigned
+        elif "Submitted new block" in line or "Failed to propose block" in line:
+            slot = integer(dict(FIELD.findall(line)).get("slot"))
+            if slot is not None:
+                proposals[slot] = "submitted" if "Submitted new block" in line else "failed"
         elif "Vote summary since launch" in line:
             launch = dict(FIELD.findall(line))
         elif "Previous epoch voting summary" in line:
@@ -61,6 +70,7 @@ def parse(lines, history=None):
             completed.add(batch)
 
     result = {"count": count, "epoch": epoch, "votes": {}, "epochs": integer(launch.get("numberOfEpochs"))}
+    result.update(schedules=schedules, proposals=proposals, misses=misses)
     if latest_inclusion is not None and 0 <= latest_inclusion <= 100:
         result["last_inclusion"] = latest_inclusion
         result["last_epoch"] = batch
@@ -79,6 +89,12 @@ def parse(lines, history=None):
         rows = groups.get(index, {})
         if index is None or len(rows) != count or not epoch - 4 <= index <= epoch - 1:
             continue
+        # Match Prysm's included = source OR target. Rounded aggregate
+        # percentages cannot give exact miss counts for large sets.
+        flags = [(row.get("correctlyVotedSource"), row.get("correctlyVotedTarget"))
+                 for row in rows.values() if row]
+        if len(flags) == count and all(x in ("true", "false") for pair in flags for x in pair):
+            misses[index] = [flags.count(("false", "false")), count]
         try:
             balances = [[Decimal(row[k]) for k in ("startBalance", "oldBalance", "newBalance")]
                         for row in rows.values() if row]
@@ -121,7 +137,18 @@ def status_counts(text):
     """Read only aggregate counts. Reject duplicate or malformed account samples."""
     keys = set()
     statuses = []
+    committee = {}
+    active = set()
+    proposal_slots = {}
     for line in text.splitlines():
+        if line.startswith(("validator_in_sync_committee{", "validator_next_proposal_slot{")):
+            sample = re.fullmatch(r'validator_(\w+)\{pubkey="(0x[0-9a-fA-F]{96})"\}\s+(\S+)', line)
+            if sample:
+                value = number(sample[3])
+                if sample[1] == "in_sync_committee" and value in (0, 1):
+                    committee[sample[2].lower()] = int(value)
+                elif sample[1] == "next_proposal_slot" and value and value.is_integer() and 0 < value < 10**12:
+                    proposal_slots[sample[2].lower()] = int(value)
         if not line.startswith("validator_statuses{"):
             continue
         match = re.fullmatch(r'validator_statuses\{pubkey="(0x[0-9a-fA-F]{96})"\}\s+([0-9])(?:\.0+)?', line)
@@ -129,9 +156,15 @@ def status_counts(text):
             return {}
         keys.add(match[1].lower())
         statuses.append(int(match[2]))
+        if match[2] in ("3", "4"):
+            active.add(match[1].lower())
     if not statuses:
         return {}
-    return dict(total=len(statuses), pending=statuses.count(2), deposited=statuses.count(1),
+    # A gauge can remain after a validator exits. Require full active coverage.
+    sync = sum(committee[key] for key in active) if active and active <= committee.keys() else None
+    slots = sorted({proposal_slots[key] for key in active & proposal_slots.keys()})
+    return dict(total=len(statuses), sync=sync,
+                proposal_slots=slots, pending=statuses.count(2), deposited=statuses.count(1),
                 unknown=statuses.count(0), assigned=statuses.count(3) + statuses.count(4))
 
 
@@ -170,6 +203,9 @@ def collect(container, started):
         if result.get("count") is not None and "," not in os.getenv("CONTAINER_VALIDATOR", ""):
             statuses = local_statuses()
             if statuses.get("assigned") == result["count"]:
+                epoch = result["epoch"]
+                slots = statuses.pop("proposal_slots", [])
+                result["proposal_slots"] = [s for s in slots if s // 32 == epoch]
                 result["accounts"] = statuses
     except Exception:
         # Metrics failures must not suppress container status or the ordinary log tail.

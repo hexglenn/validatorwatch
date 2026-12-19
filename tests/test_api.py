@@ -116,3 +116,21 @@ def test_private_snapshot(monkeypatch):
     for sensitive in ("203.0.113.10", "validator-test", "192.168.1.10", "/host/home"):
         assert sensitive not in hidden.text
     assert "203.0.113.10" in client.get("/api/status").text
+
+
+def test_acknowledge_exact_mismatch_and_hide_wallet(monkeypatch):
+    _install(monkeypatch)
+    ip = "192.0.2.1"
+    addr = "0x" + "12" * 20
+    monkeypatch.setattr("app.main.collect_containers", lambda s: dict(available=True, containers=[
+        dict(id="beacon", role="beacon", title="Beacon", level=OK, status="running",
+             _options=dict(recipient=addr, advertised=ip))]))
+    client = TestClient(app)
+    first = client.get("/api/status").json()
+    assert first["summary"]["title"] == "Warning"
+    token = first["network"]["advertisement"]["id"]
+    private = client.get("/api/status", params={"ignore": token, "private": True})
+    assert ip not in private.text and addr not in private.text
+    assert private.json()["summary"]["title"] == "Healthy"
+    ip = "192.0.2.3"
+    assert client.get("/api/status", params={"ignore": token}).json()["summary"]["title"] == "Warning"

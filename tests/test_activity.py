@@ -1,0 +1,73 @@
+import asyncio
+import sqlite3
+
+from app.collectors import activity, prysm, recipients
+
+
+def test_complete_votes_and_unique_duties():
+    lines = ["Schedule for epoch 501 attesterCount=2 proposerCount=1",
+             "Previous epoch voting summary epoch=500 pubkey=a correctlyVotedSource=false correctlyVotedTarget=false",
+             "Previous epoch voting summary epoch=500 pubkey=b correctlyVotedSource=false correctlyVotedTarget=true",
+             "Previous epoch aggregated voting summary epoch=500 attestationInclusionPct=50%",
+             "Submitted new block slot=16033", "Failed to propose block slot=16012"]
+    assert not prysm.parse(lines[0:2] + lines[3:])["misses"]
+    assert not prysm.parse(lines + [lines[1]])["misses"]
+    metrics = prysm.parse(lines)
+    key = 'pubkey="0x' + 'a'*96 + '"'
+    metrics["accounts"] = prysm.status_counts(
+        f"validator_statuses{{{key}}} 3\nvalidator_in_sync_committee{{{key}}} 1\n"
+        f"validator_next_proposal_slot{{{key}}} 16033")
+    assert metrics["accounts"]["proposal_slots"] == [16033]
+    card = dict(id="validator", role="validator", prysm=metrics)
+    db = sqlite3.connect(":memory:")
+    for t in [100, 160]:
+        activity.update(db, {}, {"containers": [card]}, t)
+    result = card["activity"]
+    assert (result["missed"], result["duties"]) == (1, 2)
+    assert result["totals"] == dict(chosen=1, submitted=1, failed=1, committee=1)
+    assert result["last"]["chosen"]["at"] == 100
+    card["prysm"] = {}
+    activity.update(db, {}, {"containers": [card]}, 31*activity.DAY)
+    assert not card["activity"]["totals"]
+
+
+def test_disk_forecast():
+    samples = [(h*3600, 48-h) for h in range(25)]
+    assert activity.forecast(samples[:-1])["state"] == "learning"
+    assert abs(activity.forecast(samples)["days"] - 1) < 0.001
+    assert activity.forecast([(h, 100) for h, _ in samples])["state"] == "stable"
+
+
+def test_shared_wallet_and_local_chain(monkeypatch):
+    addr = "0x" + "AB"*20
+    flag = "--suggested-fee-recipient"
+    cards = [dict(title=role, role=role, _options=recipients.options(dict(Args=args), role))
+             for role, args in [("validator", [flag, addr]),
+                                ("beacon", [flag+"="+addr.lower(), "--p2p-host-ip=192.0.2.2"])]]
+    async def ipc(path, payload, timeout):
+        assert len(payload) == 2
+        assert payload[1]["params"] == [addr.lower(), "latest"]
+        return [dict(id=1, result=hex(16_000_000 * 10**18)), dict(id=0, result=hex(chain_id))]
+    monkeypatch.setattr(recipients, "ipc_call", ipc)
+    chain_id = 369
+    data = {"containers": cards}
+    geth = dict(via="ipc", url="/geth.ipc", reachable=True, syncing=False)
+    network = dict(wan=dict(ip="192.0.2.2"))
+    asyncio.run(recipients.enrich(data, network, dict(geth=geth)))
+    assert network["advertisement"]["state"] == "match"
+    wallet, = data["wallets"]
+    assert wallet["percent"] == 50 and wallet["remaining"] == 16_000_000
+    assert all("_options" not in card for card in cards)
+    chain_id = 1
+    assert not asyncio.run(recipients.balances(geth, [addr.lower()]))
+    assert recipients.compare("192.0.2.2", dict(ip="192.0.2.3", stale=True))["state"] == "unknown"
+
+
+def test_advertised_dns(monkeypatch):
+    opts = recipients.options(dict(Args=["--p2p-host-dns=validator.example"]), "beacon")
+    monkeypatch.setattr(recipients, "_dns", {})
+    monkeypatch.setattr(recipients, "resolve_ipv4", lambda name: ["192.0.2.1", "192.0.2.3"])
+    assert asyncio.run(recipients.advertisement(opts, dict(ip="192.0.2.3")))["state"] == "match"
+    assert asyncio.run(recipients.advertisement(opts, dict(ip="192.0.2.4")))["state"] == "mismatch"
+    monkeypatch.setattr(recipients, "resolve_ipv4", lambda name: [])
+    assert asyncio.run(recipients.advertisement(dict(dns="other.example"), {}))["state"] == "unresolved"

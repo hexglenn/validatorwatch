@@ -50,6 +50,11 @@
       </div>
     </header>
 
+    <template x-if="celebration">
+      <div class="celebration" role="status">
+        <span aria-hidden="true">✦</span> <strong x-text="celebration"></strong> <span aria-hidden="true">✦</span>
+      </div>
+    </template>
     <div class="strip alerts" x-show="alerts().length" x-cloak>
       <template x-for="alert in alerts()" :key="alert">
         <span class="chip" x-text="alert"></span>
@@ -134,6 +139,69 @@
         </div>
       </template>
 
+      <template x-for="client in clients()" :key="'history-' + client.id">
+        <div>
+          <h2 class="section-title" x-text="client.title + ' · Duty history'"></h2>
+          <div class="cards">
+            <article class="card" :data-level="client.activity?.missed ? 'warn' : 'unknown'">
+              <p class="label">Missed attestations · 24h</p>
+              <p class="figure" :class="client.activity?.missed ? 'level-warn' : 'level-ok'"
+                 x-text="client.activity?.samples ? client.activity.missed + ' / ' + client.activity.duties : '—'"></p>
+              <p class="hint" x-text="client.activity?.samples ? 'Missed / observed duties · ' + client.activity.samples + ' complete epochs' : 'Waiting for complete vote records'"></p>
+              <details x-show="client.activity?.missed">
+                <summary>Recent misses</summary>
+                <template x-for="row in client.activity?.history || []" :key="row.epoch">
+                  <div class="reading"><span x-text="'Epoch ' + row.epoch"></span><strong x-text="row.missed + ' / ' + row.duties"></strong></div>
+                </template>
+              </details>
+            </article>
+            <article class="card">
+              <p class="label">Block proposals · 30d</p>
+              <p class="figure" x-text="client.activity ? (client.activity.totals.submitted || 0) + ' submitted' : '—'"></p>
+              <p class="hint" x-show="client.activity" x-text="(client.activity?.totals?.chosen || 0) + ' scheduled · ' + (client.activity?.totals?.failed || 0) + ' failed'"></p>
+              <p class="hint" x-text="'Last selection · ' + since(client.activity?.last?.chosen)"></p>
+              <p class="hint" x-text="'Last submission · ' + since(client.activity?.last?.submitted)"></p>
+              <p class="hint level-ok" x-show="client.prysm?.proposal_slots?.length" x-text="'Assigned slots · ' + (client.prysm?.proposal_slots || []).join(', ')"></p>
+              <details x-show="client.activity?.recent?.length">
+                <summary>Recent selections and blocks</summary>
+                <template x-for="event in client.activity?.recent || []" :key="event.kind + event.index">
+                  <p class="hint" x-text="dutyName(event) + ' · ' + since(event)"></p>
+                </template>
+              </details>
+            </article>
+            <article class="card" :data-level="client.activity?.sync ? 'ok' : 'unknown'">
+              <p class="label">Sync committee</p>
+              <p class="figure" :class="client.activity?.sync ? 'level-ok' : ''" x-text="client.activity?.sync == null ? '—' : client.activity.sync + ' active'"></p>
+              <p class="hint" x-text="'Last observed selection · ' + since(client.activity?.last?.committee)"></p>
+              <p class="hint">Based on observed duties over 30 days</p>
+            </article>
+          </div>
+        </div>
+      </template>
+
+      <template x-if="!hidden">
+        <div>
+          <h2 class="section-title">Fee recipients · Next validator</h2>
+          <div class="cards">
+            <template x-for="wallet in data?.containers?.wallets || []" :key="wallet.address">
+              <article class="card" :data-level="wallet.ready ? 'ok' : 'unknown'">
+                <div class="card-top">
+                  <p class="label" x-text="wallet.owners"></p>
+                  <span class="pill" :data-level="wallet.ready ? 'ok' : 'unknown'" x-text="wallet.ready ? 'Target reached' : wallet.percent == null ? 'Unavailable' : (Math.min(9999, Math.floor(wallet.percent*100))/100).toFixed(2) + '%'"></span>
+                </div>
+                <p class="wallet-address" x-text="wallet.address"></p>
+                <p class="figure" x-text="amount(wallet.balance, ' PLS')"></p>
+                <p class="hint" x-text="usd(wallet.balance, ' PLS')"></p>
+                <progress x-show="wallet.percent != null" :value="wallet.percent || 0" max="100" aria-label="Progress toward 32 million PLS"></progress>
+                <p class="hint" x-text="wallet.balance == null ? 'Waiting for synced local geth' : amount(wallet.remaining, ' PLS') + ' remaining ' + usd(wallet.remaining, ' PLS')"></p>
+                <p class="hint" x-text="'Target · 32,000,000 PLS ' + usd(wallet.target, ' PLS') + ' · allow extra for gas'"></p>
+              </article>
+            </template>
+            <p class="hint" x-show="!data?.containers?.wallets?.length">No suggested fee recipient found in the beacon or validator arguments.</p>
+          </div>
+        </div>
+      </template>
+
       <h2 class="section-title">Host</h2>
       <div class="cards">
         <article class="card" :data-level="host().cpu?.level || 'unknown'">
@@ -154,6 +222,7 @@
             <div>
               <p class="figure" :class="levelClass(disk.level)" x-text="diskFree(disk)"></p>
               <p class="hint" x-text="diskHint(disk)"></p>
+              <p class="hint" :class="disk.forecast?.days <= 14 ? 'level-warn' : ''" x-text="forecastLine(disk.forecast)"></p>
               <p class="path" :title="disk.path" x-text="disk.path"></p>
               <p class="hint" x-show="disk.note" x-text="disk.note"></p>
             </div>
@@ -188,6 +257,11 @@
               <p class="label">Public IP</p>
               <p class="ip" :class="levelClass(wan().ip ? 'ok' : 'unknown')" x-text="hidden ? 'Hidden' : wan().ip || 'Unknown'"></p>
               <p class="hint" x-text="wanLine()"></p>
+              <p class="hint" x-text="advertisedLine()"></p>
+              <div class="tools restart" x-show="net().advertisement?.id">
+                <button type="button" :disabled="loading" @click="setIgnore(net().advertisement.ignored ? '' : net().advertisement.id)"
+                        x-text="net().advertisement?.ignored ? 'Restore IP warning' : 'Ignore this mismatch'"></button>
+              </div>
               <p class="hint" x-show="wanHistory()" x-text="wanHistory()"></p>
             </div>
             <div class="flex flex-wrap justify-end gap-2">
@@ -274,7 +348,7 @@
     </section>
 
     <footer class="footer">
-      <span>Local only. Leave this tab open.</span>
+      <span>Local monitoring · Keep this tab open for live alerts.</span>
       <span x-text="versionLine()"></span>
     </footer>
   </main>

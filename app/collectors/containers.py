@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 from app.config import Settings, get_settings
 from app.health import UNKNOWN, container_level
-from app.collectors import prysm
+from app.collectors import prysm, recipients
 from app.text import format_bytes, format_uptime, parse_docker_time, role_title, short_error
 
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
@@ -318,6 +318,7 @@ def _describe(container, spec: dict, log_lines: int) -> dict:
         "status_label": status_label,
         "level": level,
         "running": status == "running",
+        "_options": recipients.options(attrs, spec["role"]),
         "restart_count": restarts,
         "restart_policy": ((attrs.get("HostConfig") or {}).get("RestartPolicy") or {}).get("Name"),
         "uptime_label": uptime,
