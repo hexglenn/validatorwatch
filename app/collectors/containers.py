@@ -319,6 +319,7 @@ def _describe(container, spec: dict, log_lines: int) -> dict:
         "level": level,
         "running": status == "running",
         "restart_count": restarts,
+        "restart_policy": ((attrs.get("HostConfig") or {}).get("RestartPolicy") or {}).get("Name"),
         "uptime_label": uptime,
         "cpu_percent": cpu_pct,
         "memory_used": mem_used,

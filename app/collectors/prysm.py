@@ -1,5 +1,6 @@
 """PulseChain mainnet Prysm log summaries. Never return validator identifiers."""
 
+import http.client
 import math
 import os
 import re
@@ -31,18 +32,19 @@ def integer(value):
     return int(value) if value and re.fullmatch(r"[0-9]{1,12}", value) else None
 
 
-def parse(lines):
-    """Ignore per-slot counts and per-epoch vote rates. Keep one complete balance batch."""
-    count = epoch = batch = launch_batch = None
+def parse(lines, history=None):
+    """Use schedules for counts and cumulative summaries for alerts. Keep recent deltas."""
+    count = epoch = batch = None
     launch = {}
+    latest_inclusion = None
     groups = defaultdict(dict)
+    completed = set()
     for line in lines:
         match = re.search(r"Schedule for epoch (\d+)", line)
         if match:
             epoch = integer(match[1])
             count = integer(dict(FIELD.findall(line)).get("attesterCount"))
         elif "Vote summary since launch" in line:
-            launch_batch = batch
             launch = dict(FIELD.findall(line))
         elif "Previous epoch voting summary" in line:
             fields = dict(FIELD.findall(line))
@@ -53,62 +55,128 @@ def parse(lines):
                 group = groups[index]
                 group[key] = fields if key not in group else None
         elif "Previous epoch aggregated voting summary" in line:
-            batch = integer(dict(FIELD.findall(line)).get("epoch"))
+            aggregate = dict(FIELD.findall(line))
+            batch = integer(aggregate.get("epoch"))
+            latest_inclusion = number(aggregate.get("attestationInclusionPct"))
+            completed.add(batch)
 
     result = {"count": count, "epoch": epoch, "votes": {}, "epochs": integer(launch.get("numberOfEpochs"))}
+    if latest_inclusion is not None and 0 <= latest_inclusion <= 100:
+        result["last_inclusion"] = latest_inclusion
+        result["last_epoch"] = batch
     for label, field in VOTES.items():
         value = number(launch.get(field))
         if value is not None and 0 <= value <= 100:
             result["votes"][label] = value
 
-    # The PulseChain client accumulates balances in uint64. At 32M PLS/key
-    # the sum can wrap from 577 keys on. Prefer per-key Decimal sums.
-    rows = groups.get(launch_batch if launch else batch, {})
-    change = number(launch.get("pctChangeCombinedBalance"))
-    if count and len(rows) == count and epoch is not None and batch in (epoch-1, epoch-2) and (not launch or launch_batch == batch):
+    # A withdrawal reduces the staked balance between epochs. Only the within-
+    # transition delta isolates voting rewards and penalties (Prysm Altair).
+    if not count or epoch is None:
+        return result
+    if history is None:
+        history = {}
+    for index in completed:
+        rows = groups.get(index, {})
+        if index is None or len(rows) != count or not epoch - 4 <= index <= epoch - 1:
+            continue
         try:
             balances = [[Decimal(row[k]) for k in ("startBalance", "oldBalance", "newBalance")]
                         for row in rows.values() if row]
-            if len(balances) == count and all(x.is_finite() and 0 < x < 10**11 for row in balances for x in row):
-                start, old, new = map(sum, zip(*balances))
-                result["balance"] = float(new)
-                # oldBalance matches the client's pre-transition cumulative numerator.
-                change = float((old / start - 1) * 100)
-                if result["epochs"]:
-                    result["daily"] = float(old - start) * (86400 / EPOCH) / result["epochs"]
+            if len(balances) != count or not all(
+                    x.is_finite() and 0 < x < 10**11 for row in balances for x in row):
+                continue
+            start, old, new = map(sum, zip(*balances))
         except (InvalidOperation, KeyError):
-            pass
-    if "balance" not in result and (not count or count >= 577):
-        change = None
-    if result["epochs"] and change is not None and change > -100:
-        days = result["epochs"] * EPOCH / 86400
-        apr = change * 365 / days
-        try:
-            apy = math.expm1(math.log1p(change / 100) * 365 / days) * 100
-            if math.isfinite(apr) and math.isfinite(apy):
-                result.update(apr=apr, apy=apy)
-        except OverflowError:
-            pass
+            continue
+        # Cache totals only. Retries replace the same epoch instead of double counting.
+        history[index] = (count, old, new - old)
+        if index == batch and index in (epoch - 1, epoch - 2):
+            result.update(balance=float(new), balance_change=float(new - start))
+    for index in list(history):
+        if index < epoch - 270 or index >= epoch or history[index][0] != count:
+            del history[index]
+    if "balance" not in result:
+        return result
+    # Stop at gaps rather than estimating what happened while monitoring was offline.
+    sample = []
+    while batch - len(sample) in history:
+        sample.append(history[batch - len(sample)])
+    reward = sum(delta for _, _, delta in sample)
+    capital = sum(old for _, old, _ in sample)
+    periods = 365 * 86400 / EPOCH
+    rate = float(reward / capital)
+    result.update(sample_epochs=len(sample), rewards=float(reward),
+                  daily=float(reward / len(sample)) * 86400 / EPOCH,
+                  apr=rate * periods * 100)
+    try:
+        apy = math.expm1(math.log1p(rate) * periods) * 100
+        if math.isfinite(apy):
+            result["apy"] = apy
+    except (ValueError, OverflowError):
+        pass
     return result
+
+
+def status_counts(text):
+    """Read only aggregate counts. Reject duplicate or malformed account samples."""
+    keys = set()
+    statuses = []
+    for line in text.splitlines():
+        if not line.startswith("validator_statuses{"):
+            continue
+        match = re.fullmatch(r'validator_statuses\{pubkey="(0x[0-9a-fA-F]{96})"\}\s+([0-9])(?:\.0+)?', line)
+        if not match or match[1].lower() in keys:
+            return {}
+        keys.add(match[1].lower())
+        statuses.append(int(match[2]))
+    if not statuses:
+        return {}
+    return dict(total=len(statuses), pending=statuses.count(2), deposited=statuses.count(1),
+                unknown=statuses.count(0), assigned=statuses.count(3) + statuses.count(4))
+
+
+def local_statuses():
+    """Loopback only, no redirects, proxies or external validator lookups."""
+    port = integer(os.getenv("VALIDATOR_METRICS_PORT", "8081"))
+    if not port or port > 65535:
+        return {}
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1.5)
+    try:
+        conn.request("GET", "/metrics")
+        response = conn.getresponse()
+        if response.status == 200:
+            limit = 16 * 1024 * 1024
+            raw = response.read(limit + 1)
+            if len(raw) <= limit:
+                return status_counts(raw.decode(errors="replace"))
+    except (OSError, http.client.HTTPException):
+        pass
+    finally:
+        conn.close()
+    return {}
 
 
 def collect(container, started):
     """Bound Docker I/O, expire old schedules and invalidate cache on restart."""
     now = time.time()
     key = (getattr(container, "id", None), started)
-    checked, result = _CACHE.get(key, (0, {}))
+    checked, result, history = _CACHE.get(key, (0, {}, {}))
     if 0 <= now - checked < 60:
         return result
     try:
         since = max(int(now - 3 * EPOCH), int(started.timestamp()) if started else 0)
         raw = container.logs(since=since, tail=20000, timestamps=False)
-        result = parse(raw.decode(errors="replace").splitlines())
+        result = parse(raw.decode(errors="replace").splitlines(), history)
+        if result.get("count") is not None and "," not in os.getenv("CONTAINER_VALIDATOR", ""):
+            statuses = local_statuses()
+            if statuses.get("assigned") == result["count"]:
+                result["accounts"] = statuses
     except Exception:
         # Metrics failures must not suppress container status or the ordinary log tail.
         result = {}
     if len(_CACHE) > 64:
         _CACHE.clear()
-    _CACHE[key] = now, result
+    _CACHE[key] = now, result, history
     return result
 
 
@@ -119,6 +187,9 @@ def fleet(cards):
               0 if c["status"] in ("exited", "dead", "paused") else None for c in clients]
     count = sum(counts) if counts and None not in counts else None
     expected = integer(os.getenv("EXPECTED_VALIDATORS")) or None
+    accounts = clients[0].get("prysm", {}).get("accounts", {}) if len(clients) == 1 else {}
+    basis = "expected" if expected else "reported keys"
+    expected = expected or accounts.get("total")
     alerts = []
     if count is not None and (count == 0 or expected and count < expected):
         alerts.append(f"Validators scheduled: {count}" + (f" of {expected}" if expected else ""))
@@ -126,4 +197,5 @@ def fleet(cards):
         for label, pct in client.get("prysm", {}).get("votes", {}).items():
             if pct <= 90:
                 alerts.append(f"{client['title']} · {label} {pct:g}% (goal >90%)")
-    return {"count": count, "expected": expected, "alerts": alerts}
+    return {"count": count, "expected": expected, "basis": basis,
+            "accounts": accounts, "alerts": alerts}

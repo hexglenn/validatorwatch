@@ -58,9 +58,11 @@ After you edit `.env`, run the update command below. Every other setting, includ
 
 Use **Light** or **Dark** to switch themes. **Hide info** requests a redacted snapshot without the hostname, LAN addresses, public IP history, DDNS, container logs or disk paths. Both preferences persist in this browser. Hide the browser address bar separately when sharing your screen. Anyone who can reach the dashboard can still request the regular API.
 
-The scheduled count comes from Prysm’s latest epoch schedule. Set `EXPECTED_VALIDATORS` in `.env` to the total you expect on this machine to enable a ratio and shortfall warning. Leave it empty to see just the observed count. Assigned duties alone cannot confirm each signature or identify every pending deposit.
+The scheduled count comes from Prysm’s latest epoch schedule. With one validator client the dashboard checks local Prysm metrics on port 8081. When the active and exiting counts match the schedule, it shows scheduled / reported keys and separates pending, deposited and unknown keys. A missing or inconsistent reading leaves only the scheduled count. Set `EXPECTED_VALIDATORS` in `.env` to override the denominator, including for multiple clients. Assigned duties alone cannot confirm that each validator signed.
 
-Cumulative inclusion, source, target and head rates at or below 90% trigger warnings. The consensus balance and estimates depend on complete logs. A dash means unavailable. See [calculation details](docs/TECHNICAL.md#pulsechain-readings) before interpreting estimates. Ubuntu update counts come from the host cache. Check its age before planning maintenance.
+The banner shows **Healthy**, **Warning**, **Down** or **Unknown**. Ubuntu’s reboot request and cumulative inclusion, source, target or head rates at or below 90% produce warnings. A critical condition takes priority. The Ubuntu package count is cached and its age appears beside it.
+
+**Net balance since launch** can fall when rewards are withdrawn. Daily voting rewards, APR and APY use only attestation rewards minus penalties from complete recent epochs. These estimates exclude proposals, sync committees, execution fees and MEV. A dash means unavailable. See [calculation details](docs/TECHNICAL.md#pulsechain-readings).
 
 ## Optional MEV-Boost
 

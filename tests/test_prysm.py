@@ -1,4 +1,4 @@
-from app.collectors.prysm import parse, fleet
+from app.collectors.prysm import parse, fleet, status_counts
 from app.collectors.host import maintenance
 from app.health import build_summary
 
@@ -27,8 +27,8 @@ def test_balances_and_missing_data():
              "Previous epoch voting summary epoch=49 pubkey=abc startBalance=32000000 oldBalance=32003200 newBalance=32003211",
              "Previous epoch aggregated voting summary epoch=49", SUMMARY]
     data = parse(lines)
-    assert data["balance"] == 32003211 and data["daily"] == 3200
-    assert data["apr"] == 3.65 and round(data["apy"], 2) == 3.72
+    assert data["balance"] == 32003211 and data["daily"] == 2970
+    assert round(data["apr"], 2) == 3.39 and round(data["apy"], 2) == 3.45
     assert "balance" not in parse(lines[:1] + lines[2:])
     assert "balance" not in parse(lines[:2] + lines[1:])
     assert "apr" not in parse([lines[0], SUMMARY.replace("270", "0")])
@@ -53,6 +53,50 @@ def test_launch_summary_takes_priority_over_perfect_last_epoch():
         'correctlyVotedSourcePct="100%" correctlyVotedTargetPct="100%" numberOfEpochs=16 '
         'pctChangeCombinedBalance="-0.00203%" prefix=client',
     ])
+    assert data["last_inclusion"] == 100
     assert data["votes"] == {"Inclusion": 76, "Head": 97, "Source": 100, "Target": 100}
-    assert data["apy"] < 0 and data["apr"] < 0
+    assert "apr" not in data and "apy" not in data
     assert "daily" not in data
+
+
+def test_withdrawal_does_not_turn_earnings_into_losses():
+    history = {}
+    def epoch(n, old, new):
+        return parse([f"Schedule for epoch {n+1} attesterCount=1",
+                      f"Previous epoch voting summary epoch={n} pubkey=abc startBalance=32002000 oldBalance={old} newBalance={new}",
+                      f"Previous epoch aggregated voting summary epoch={n}", SUMMARY], history)
+    epoch(48, 32002000, 32002010)
+    data = epoch(49, 32000000, 32000012)
+    assert data["balance_change"] == -1988 and data["rewards"] == 22
+    assert data["daily"] == 2970 and data["apr"] > 0 and data["apy"] > 0
+    assert epoch(49, 32000000, 32000012)["sample_epochs"] == 2
+    loss = epoch(51, 32000012, 32000001)
+    assert loss["sample_epochs"] == 1 and loss["apr"] < 0 and loss["daily"] < 0
+
+
+def test_metrics_count_pending_and_ignore_duplicates(monkeypatch):
+    monkeypatch.delenv("EXPECTED_VALIDATORS", raising=False)
+    text = "\n".join('validator_statuses{pubkey="0x' + f'{i:096x}' + '"} ' + str(status)
+                     for i, status in enumerate([3] * 25 + [2, 2, 1]))
+    accounts = status_counts(text)
+    assert accounts["assigned"] == 25 and accounts["pending"] == 2 and accounts["deposited"] == 1
+    assert not status_counts(text + "\n" + text)
+    card = dict(role="validator", running=True, title="Validator", prysm=dict(count=25, accounts=accounts))
+    result = fleet([card])
+    assert result["expected"] == 28 and result["alerts"]
+    assert "pubkey" not in str(result)
+    monkeypatch.setenv("EXPECTED_VALIDATORS", "30")
+    assert fleet([card])["expected"] == 30
+
+
+def test_live_shape_after_payout():
+    # Two consecutive transitions with negative launch changes and positive votes.
+    readings = ["Schedule for epoch 102 attesterCount=1"]
+    for i, old, new in [(99, "32000500", "32000526"), (100, "32000526", "32000553")]:
+        readings += [f"Previous epoch voting summary epoch={i} pubkey=v startBalance=32001000 oldBalance={old} newBalance={new}",
+                     f"Previous epoch aggregated voting summary epoch={i} attestationInclusionPct=100%",
+                     'Vote summary since launch attestationsInclusionPct="90%" numberOfEpochs=39 pctChangeCombinedBalance="-0.00168%"']
+    data = parse(readings)
+    assert data["rewards"] == 53 and data["balance_change"] == -447
+    assert data["daily"] > 0 and data["apr"] > 0
+    assert data["votes"]["Inclusion"] == 90 and data["last_inclusion"] == 100

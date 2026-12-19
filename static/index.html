@@ -69,7 +69,8 @@
         <article class="card" :data-level="countLevel()">
           <p class="label">Scheduled attesters</p>
           <p class="figure" :class="levelClass(countLevel())" x-text="fleet().count == null ? '—' : fleet().count + (fleet().expected ? '/' + fleet().expected : '')"></p>
-          <p class="hint" x-text="fleet().count == null ? 'No recent schedule' : fleet().expected ? 'Scheduled / expected on this host' : 'Latest Prysm schedule'"></p>
+          <p class="hint" x-text="fleet().count == null ? 'No recent schedule' : fleet().expected ? 'Scheduled / ' + fleet().basis : 'Latest Prysm schedule'"></p>
+          <p class="hint" x-show="fleet().accounts?.total" x-text="accountLine()"></p>
         </article>
         <article class="card" :data-level="host().maintenance?.reboot || host().maintenance?.updates ? 'warn' : 'unknown'">
           <p class="label">Ubuntu updates</p>
@@ -89,16 +90,22 @@
                 <strong :class="levelClass(voteLevel(client.prysm?.votes?.[vote]))" x-text="pct(client.prysm?.votes?.[vote])"></strong>
               </div>
             </template>
+            <div class="reading">
+              <span>Latest epoch inclusion</span>
+              <strong x-text="pct(client.prysm?.last_inclusion)"></strong>
+            </div>
+            <p class="hint">Warnings use cumulative votes since client launch.</p>
           </article>
           <article class="card">
             <p class="label">Consensus balance</p>
-            <p class="hint">Estimates since launch · excludes execution rewards</p>
-            <template x-for="item in [['Total balance','balance',' PLS'],['Daily change','daily',' PLS/d'],['Est. APR','apr','%'],['Est. APY','apy','%']]" :key="item[1]">
+            <p class="hint"><span x-text="rewardWindow(client.prysm)"></span></p>
+            <template x-for="item in [['Total balance','balance',' PLS'],['Net balance since launch','balance_change',' PLS'],['Voting rewards less penalties','rewards',' PLS'],['Est. daily voting rewards','daily',' PLS/d'],['Est. APR','apr','%'],['Est. APY','apy','%']]" :key="item[1]">
               <div class="reading">
                 <span x-text="item[0]"></span>
                 <strong x-text="amount(client.prysm?.[item[1]], item[2])"></strong>
               </div>
             </template>
+            <p class="hint">Withdrawals can lower the balance. Estimates cover voting only.</p>
           </article>
         </div>
       </template>

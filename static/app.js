@@ -48,6 +48,19 @@ function dashboard() {
     },
 
     fleet() { return this.data?.containers?.fleet || {}; },
+    accountLine() {
+      const a = this.fleet().accounts;
+      if (!a?.total) return "";
+      const other = a.total - a.assigned - a.pending - a.deposited - a.unknown;
+      return [a.pending + " pending", a.deposited + " deposited", a.unknown + " unknown",
+              other ? other + " other" : ""].filter(Boolean).join(" · ");
+    },
+    rewardWindow(metrics) {
+      const n = metrics?.sample_epochs;
+      if (!n) return "Waiting for a complete set of voting records";
+      return "Last " + n + (n === 1 ? " epoch" : " epochs") +
+        " · " + Math.round(n * 320 / 60) + " min" + (n < 12 ? " · short sample" : "");
+    },
     clients() { return this.containerCards().filter(c => c.role === "validator"); },
     countLevel() {
       const {count, expected} = this.fleet();
@@ -244,6 +257,7 @@ function dashboard() {
       if (card.restart_count !== null && card.restart_count !== undefined) {
         parts.push(card.restart_count + " restarts");
       }
+      if (card.restart_policy) parts.push("Restart policy · " + card.restart_policy);
       if (card.error_lines) parts.push(card.error_lines + " error lines");
       if (card.image) parts.push(card.image);
       return parts.join(" · ");
