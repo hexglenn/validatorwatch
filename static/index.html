@@ -169,6 +169,7 @@
                 <strong style="font-variant-numeric: tabular-nums" :class="levelClass(client.prysm?.attestation?.level)"
                         x-text="attestationAge(client.prysm?.last_attestation)"></strong>
               </div>
+              <p class="hint" x-show="attestationRule(client.prysm)" x-text="attestationRule(client.prysm)"></p>
               <details x-show="client.activity?.missed">
                 <summary>Recent misses</summary>
                 <template x-for="row in client.activity?.history || []" :key="row.epoch">

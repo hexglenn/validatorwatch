@@ -37,6 +37,20 @@ function dashboard() {
     sampleWindow(days) {
       return days < 1 ? (days * 24).toFixed(1) + " hours" : days?.toFixed(1) + " days";
     },
+    attestationRule(metrics) {
+      // Explain the live alert limits only after a logged submission.
+      const last = metrics?.last_attestation;
+      const {yellow_at, red_at} = metrics?.attestation || {};
+      if (![last, yellow_at, red_at].every(Number.isFinite) || yellow_at <= last || red_at <= yellow_at) return "";
+      const duration = deadline => {
+        const seconds = Math.ceil(deadline - last);
+        const m = Math.floor(seconds / 60), s = seconds % 60;
+        return [m && m + (m === 1 ? " minute" : " minutes"),
+                s && s + (s === 1 ? " second" : " seconds")].filter(Boolean).join(" ");
+      };
+      return "If no new attestation is logged, the timer turns yellow after " +
+        duration(yellow_at) + " and red after " + duration(red_at) + ".";
+    },
     attestationAge(at) {
       if (!Number.isFinite(at)) return "None observed";
       // Anchor to the snapshot clock so an SSH or LAN viewer's clock skew
