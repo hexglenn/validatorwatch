@@ -137,6 +137,30 @@ def sections(data, private):
                              f"  {event['kind']} #{event['index']}", "warn" if event["kind"] == "failed" else "ok"))
             rows.extend((f"Epoch {r['epoch']}  missed {r['missed']}" + ("" if private else f"/{r['duties']}"), "warn") for r in activity["history"])
         yield card["title"], rows
+    verified = containers.get("verified")
+    if verified:
+        def date(stamp):
+            return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(stamp)) if stamp else "-"
+        rows = []
+        if verified.get("status"):
+            rows.append((verified["status"], ""))
+        else:
+            for kind, metric, label in (("blocks","block","Blocks"), ("sync","committee","Memberships")):
+                window = verified.get(kind)
+                if window:
+                    month, year, total = window[metric]
+                    rows.append((f"{label}  {month} in 30d  {year} in 365d  {total} checked total", "bold"))
+                    rows.append((f"{window['days']:.1f} days checked" if private else
+                                 date(window["start"]) + " to " + date(window["end"]), ""))
+                    if kind == "blocks":
+                        rows.append(("Missed proposals: " + str(window.get("miss", [None,None,"Unavailable"])[2]), ""))
+                else:
+                    rows.append((label + " pending", ""))
+            if not private:
+                rows.extend([("Activation " + date(verified.get("activation")), ""),
+                             ("First inclusion " + date(verified.get("first_inclusion")), "")])
+            rows.extend((kind + " " + note, "warn") for kind,note in verified.get("errors", {}).items())
+        yield "Finalized Beacon history", rows
     if not private:
         for card in cards:
             if card.get("filtered_logs") and card.get("logs"):

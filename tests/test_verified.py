@@ -1,0 +1,115 @@
+import sqlite3
+import pytest
+
+from app.collectors import verified as v
+from app.main import redacted
+
+
+def info():
+    return dict(scope="chain-a", indices={7}, start=2, end=3, genesis=1000,
+                seconds=10, size=2, period=2, fork=0)
+
+
+def block(slot, proposer=7, parent="before"):
+    return dict(canonical=True, header=dict(message=dict(slot=str(slot),
+                proposer_index=str(proposer), parent_root=parent)))
+
+
+def test_resume_finalized_windows_and_deduplicate(tmp_path):
+    calls = []
+    def api(path, **opts):
+        calls.append(path)
+        if "proposer" in path:
+            e = int(path.split("/")[-1])
+            return [dict(slot=2*e, validator_index=7), dict(slot=2*e+1, validator_index=55)]
+        if "sync_committees" in path:
+            return {"validators":["7","7","8"]}
+        if path.endswith("/4"):
+            return None
+        if path.endswith("/5"):
+            return block(5,55)
+        if path.endswith("/before"):
+            return block(3,55)
+        return block(int(path.split("/")[-1]))
+    db = sqlite3.connect(tmp_path/"history")
+    scan = v.Scan(db,api,info())
+    assert scan.advance("blocks") and scan.advance("sync")
+    assert not scan.report(1100)["blocks"]["complete"]
+    db.close()
+    db = sqlite3.connect(tmp_path/"history")
+    scan = v.Scan(db,api,info())
+    assert scan.advance("blocks")
+    assert not scan.advance("blocks") and not scan.advance("sync")
+    report = scan.report(1100)
+    assert report["blocks"]["block"] == [1,1,1]
+    assert report["blocks"]["miss"] == [1,1,1]
+    assert report["sync"]["committee"] == [1,1,1]
+    assert report["blocks"]["start"] == report["activation"] == 1040
+    assert report["blocks"]["complete"]
+    assert scan.report(1100+31*v.DAY)["blocks"]["block"] == [0,1,1]
+    assert calls.count("v2/validator/duties/proposer/3") == 1
+    scan.info["end"] += 1
+    assert scan.advance("blocks")
+    assert scan.report(1100)["blocks"]["block"] == [2,2,2]
+    assert "blocks" not in v.Scan(db,api,dict(info(),scope="other")).report(1100)
+
+
+def test_inclusion_and_private_dates():
+    def api(path, **opts):
+        if "committees" in path:
+            return [dict(slot=4,index=0,validators=[8,7])]
+        return [dict(data=dict(slot="4",index="0"),aggregation_bits="0x06")]
+    scan = v.Scan(sqlite3.connect(":memory:"),api,info())
+    assert scan.first_vote() and not scan.first_vote()
+    result = scan.report(1100)
+    assert result["first_inclusion"] == 1050
+    data = dict(host={}, chain={}, network={}, containers=dict(containers=[], verified=result))
+    assert redacted(data)["containers"]["verified"] == {}
+    assert result["first_inclusion"] == 1050
+
+
+def test_electra_offsets_and_bad_bits():
+    committees = {(55,1):[1,2], (55,3):[7]}
+    att = dict(data=dict(slot=55), committee_bits="0x0a", aggregation_bits="0x0c")
+    assert v.included(att, committees, {7})
+    assert not v.included(att, committees, {2})
+    with pytest.raises(v.Unavailable):
+        v.included(dict(att,aggregation_bits="0x03"), committees, {7})
+
+
+def test_pruned_headers_are_not_misses():
+    scan = v.Scan(sqlite3.connect(":memory:"),lambda *a, **k:None,info())
+    with pytest.raises(v.Unavailable):
+        scan.advance("blocks")
+    assert "blocks" not in scan.report(1100)
+    scan.api = lambda path, **opts: None if "duties" in path else block(int(path.split("/")[-1]))
+    scan.advance("blocks")
+    assert "miss" not in scan.report(1100)["blocks"]
+
+
+def test_loopback_only():
+    with pytest.raises(v.Unavailable):
+        v.Local("http://example.com:3500")
+
+
+def test_identify_uses_local_roster_and_finalized_boundary(monkeypatch):
+    keys = ["0x" + c*96 for c in "ab"]
+    def metrics(key_sink):
+        return v.prysm.status_counts("".join(
+            'validator_statuses{pubkey="' + key + '"} 3\n' for key in keys), key_sink=key_sink)
+    monkeypatch.setattr(v.prysm, "local_statuses", metrics)
+    responses = {
+        "v1/node/syncing": {"is_syncing":False},
+        "v1/config/spec": dict(SECONDS_PER_SLOT="10", SLOTS_PER_EPOCH="32",
+                               EPOCHS_PER_SYNC_COMMITTEE_PERIOD="256", ALTAIR_FORK_EPOCH="0"),
+        "v1/beacon/genesis": dict(genesis_time="1000", genesis_validators_root="network"),
+        "v1/beacon/states/head/finality_checkpoints": {"finalized":{"epoch":"25"}},
+        "v1/beacon/states/finalized/validators?id=" + "&id=".join(keys): [
+            dict(index=str(i),validator=dict(pubkey=k,activation_epoch=str(i+3)))
+            for i,k in enumerate(keys)]}
+    config = v.identify(responses.__getitem__)
+    assert config["start"] == 3 and config["end"] == 24 and config["indices"] == {0,1}
+    assert all(key not in str(config) for key in keys)
+    list(responses.values())[-1].pop()
+    with pytest.raises(v.Unavailable):
+        v.identify(responses.__getitem__)

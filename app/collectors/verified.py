@@ -1,0 +1,327 @@
+"""Incremental, local-only finalized Beacon history. No Docker log dependency."""
+import asyncio
+import hashlib
+import http.client
+import json
+import os
+import sqlite3
+import time
+from contextlib import closing
+from urllib.parse import urlsplit
+
+from app.collectors import prysm
+
+DAY = 86400
+latest = {}
+
+
+class Unavailable(Exception):
+    pass
+
+
+class Local:
+    """One bounded request at a time. No proxy, redirects or remote key lookup."""
+    def __init__(self, url, stop=None):
+        self.stop = stop
+        parsed = urlsplit(url)
+        if parsed.scheme != "http" or parsed.hostname not in ("127.0.0.1", "::1", "localhost"):
+            raise Unavailable("Local Beacon HTTP required")
+        self.port = parsed.port or 80
+        self.host = "::1" if parsed.hostname == "::1" else "127.0.0.1"
+        self.next_call = 0
+
+    def __call__(self, path, *, missing=False):
+        delay = max(0, self.next_call - time.monotonic())
+        if self.stop is not None:
+            if self.stop.wait(delay):
+                raise Unavailable("Stopped")
+        else:
+            time.sleep(delay)
+        self.next_call = time.monotonic() + 1
+        with closing(http.client.HTTPConnection(self.host, self.port, timeout=5)) as conn:
+            conn.request("GET", "/eth/" + path, headers={"Accept": "application/json"})
+            r = conn.getresponse()
+            if missing and r.status in (400, 404, 405, 410, 501):
+                return None
+            if missing and r.status == 500 and "/duties/proposer/" in path:
+                return None
+            if r.status != 200:
+                raise Unavailable(f"Beacon HTTP {r.status}")
+            limit = 16 * 1024 * 1024
+            raw = r.read(limit + 1)
+            if len(raw) > limit:
+                raise Unavailable("Response too large")
+            body = json.loads(raw)
+            if body.get("execution_optimistic") or body.get("finalized") is False and "states/head/" not in path:
+                raise Unavailable("Waiting for finality")
+            return body["data"]
+
+
+def identify(api):
+    sync = api("v1/node/syncing")
+    if sync["is_syncing"] or sync.get("is_optimistic") or sync.get("el_offline"):
+        raise Unavailable("Waiting for Beacon sync")
+    keys = set()
+    metrics = prysm.local_statuses(key_sink=keys)
+    if not metrics or not keys:
+        raise Unavailable("Waiting for validator metrics")
+    spec = api("v1/config/spec")
+    genesis = api("v1/beacon/genesis")
+    finalized = int(api("v1/beacon/states/head/finality_checkpoints")["finalized"]["epoch"])
+    # The checkpoint is the boundary, not the end of its epoch.
+    active = {}
+    ordered = sorted(keys)
+    for i in range(0, len(ordered), 32):
+        batch = ordered[i:i+32]
+        rows = api("v1/beacon/states/finalized/validators?id=" + "&id=".join(batch))
+        for row in rows:
+            validator = row["validator"]
+            if validator["pubkey"].lower() not in batch:
+                raise Unavailable("Unexpected validator response")
+            epoch = int(validator["activation_epoch"])
+            if epoch < finalized:
+                active[int(row["index"])] = epoch
+    if len(active) < metrics["assigned"]:
+        raise Unavailable("Waiting for all active keys in finalized state")
+    if not active:
+        raise Unavailable("No finalized activation found")
+    scope = hashlib.sha256(json.dumps([genesis["genesis_validators_root"], sorted(active)]).encode()).hexdigest()
+    return dict(scope=scope, indices=set(active), start=min(active.values()), end=finalized-1,
+                genesis=int(genesis["genesis_time"]), seconds=int(spec["SECONDS_PER_SLOT"]),
+                size=int(spec["SLOTS_PER_EPOCH"]), period=int(spec["EPOCHS_PER_SYNC_COMMITTEE_PERIOD"]),
+                fork=int(spec["ALTAIR_FORK_EPOCH"]))
+
+
+def header(api, slot):
+    """404 alone is not a missed proposal. Prove a gap from a later block's parent."""
+    for offset in range(5):
+        row = api(f"v1/beacon/headers/{slot+offset}", missing=True)
+        if row is None:
+            continue
+        msg = row["header"]["message"]
+        if not row["canonical"] or int(msg["slot"]) != slot+offset:
+            break
+        if not offset:
+            return int(msg["proposer_index"])
+        parent = api("v1/beacon/headers/" + msg["parent_root"])
+        if parent["canonical"] and int(parent["header"]["message"]["slot"]) < slot:
+            return None
+        break
+    raise Unavailable("Historical headers unavailable")
+
+
+def duties(api, epoch, size):
+    versions = ("v1", "v2") if getattr(api, "legacy", False) else ("v2", "v1")
+    for version in versions:
+        rows = api(f"{version}/validator/duties/proposer/{epoch}", missing=True)
+        if rows:
+            assignments = {int(row["slot"]): int(row["validator_index"]) for row in rows}
+            if set(assignments) == set(range(max(1, epoch*size), (epoch+1)*size)):
+                if isinstance(api, Local):
+                    api.legacy = version == "v1"
+                return assignments
+    return None
+
+
+def included(att, committees, indices):
+    """Check actual aggregate participants, including multi-committee Electra votes."""
+    data = att["data"]
+    slot = int(data["slot"])
+    if "committee_bits" in att:
+        mask = int.from_bytes(bytes.fromhex(att["committee_bits"][2:]), "little")
+        groups = [i for i in range(mask.bit_length()) if mask & (1 << i)]
+    else:
+        groups = [int(data["index"])]
+    members = [v for group in groups for v in committees[slot, group]]
+    bits = int.from_bytes(bytes.fromhex(att["aggregation_bits"][2:]), "little")
+    # SSZ bitlists end in a delimiter bit. Reject incomplete committee mappings.
+    if not members or bits.bit_length() != len(members)+1:
+        raise Unavailable("Incomplete attestation data")
+    return any(v in indices and bits & (1 << i) for i, v in enumerate(members))
+
+
+class Scan:
+    """Persist a contiguous range plus only local positive events, atomically."""
+    def __init__(self, db, api, info):
+        self.db, self.api, self.info = db, api, info
+        self.scope = info["scope"]
+        self.size, self.period = info["size"], info["period"]
+        self.ids = info["indices"]
+        self.committees = {}
+        db.execute("CREATE TABLE IF NOT EXISTS cursors (scope TEXT PRIMARY KEY, state TEXT)")
+        db.execute("CREATE TABLE IF NOT EXISTS events (scope TEXT, kind TEXT, slot INTEGER, n INTEGER,"
+                   " PRIMARY KEY(scope,kind,slot))")
+        row = db.execute("SELECT state FROM cursors WHERE scope=?", (self.scope,)).fetchone()
+        self.state = json.loads(row[0]) if row else {}
+
+    def stamp(self, slot):
+        return self.info["genesis"] + slot*self.info["seconds"]
+
+    def save(self, events=()):
+        with self.db:
+            self.db.executemany("INSERT OR REPLACE INTO events VALUES(?,?,?,?)",
+                                [(self.scope, *e) for e in events])
+            self.db.execute("INSERT OR REPLACE INTO cursors VALUES(?,?)",
+                            (self.scope, json.dumps(self.state)))
+
+    def advance(self, kind):
+        """Catch up forward first, then work backwards. Never cross an unknown gap."""
+        first, last = self.info["start"], self.info["end"]
+        if kind == "sync":
+            first, last = max(first, self.info["fork"])//self.period, last//self.period
+        if first > last:
+            return False
+        lo, hi = self.state.get(kind, [last+1, last])
+        index = hi+1 if hi < last else lo-1
+        if index < first:
+            return False
+        if kind == "sync":
+            epoch = max(index*self.period, self.info["fork"], self.info["start"])
+            row = self.api(f"v1/beacon/states/{epoch*self.size}/sync_committees")
+            members = set(map(int, row["validators"]))
+            if not members:
+                raise Unavailable("Committee unavailable")
+            count = len(self.ids & members)
+            events = [("committee", epoch*self.size, count)] if count else []
+        else:
+            events = self.proposals(index)
+        self.state[kind] = [min(lo,index), max(hi,index)]
+        self.save(events)
+        return True
+
+    def proposals(self, epoch):
+        assigned = None if "slot_" + str(epoch) in self.state else duties(self.api, epoch, self.size)
+        events = []
+        if assigned is None:
+            # Older clients may retain finalized blocks but not past assignments.
+            # Resume even within a partially scanned epoch after a shutdown.
+            key = "slot_" + str(epoch)
+            slot = self.state.get(key, max(1, epoch*self.size))
+            for slot in range(slot, (epoch+1)*self.size):
+                proposer = header(self.api, slot)
+                self.state[key] = slot+1
+                self.save([("block",slot,1)] if proposer in self.ids else [])
+            self.state.pop(key, None)
+            self.state["headers_only"] = True
+            return events
+        for slot, validator in assigned.items():
+            if validator not in self.ids:
+                continue
+            proposer = header(self.api, slot)
+            if proposer is not None and proposer != validator:
+                raise Unavailable("Inconsistent proposer data")
+            events.append(("miss" if proposer is None else "block", slot, 1))
+        return events
+
+    def first_vote(self):
+        """Walk finalized inclusion blocks forward from activation until a match."""
+        if "included" in self.state:
+            return False
+        start = self.info["start"]*self.size
+        slot = self.state.get("next_vote", start+1)
+        if slot >= (self.info["end"]+1)*self.size:
+            return False
+        rows = self.api(f"v2/beacon/blocks/{slot}/attestations", missing=True)
+        if rows is None:
+            rows = self.api(f"v1/beacon/blocks/{slot}/attestations", missing=True)
+        if rows is None:
+            if header(self.api, slot) is not None:
+                raise Unavailable("Historical attestations unavailable")
+            rows = []
+        for att in rows:
+            duty = int(att["data"]["slot"])
+            if duty < start:
+                continue
+            epoch = duty//self.size
+            if epoch not in self.committees:
+                groups = self.api(f"v1/beacon/states/{epoch*self.size}/committees?epoch={epoch}")
+                self.committees[epoch] = {(int(g["slot"]), int(g["index"])): list(map(int,g["validators"]))
+                                          for g in groups}
+                if len(self.committees) > 3:
+                    self.committees.pop(next(iter(self.committees)))
+            if included(att, self.committees[epoch], self.ids):
+                self.state["included"] = slot
+                break
+        self.state["next_vote"] = slot+1
+        self.save()
+        return True
+
+    def report(self, now):
+        result = dict(activation=self.stamp(self.info["start"]*self.size))
+        if "next_vote" in self.state:
+            result["vote_through"] = self.stamp(self.state["next_vote"]-1)
+        if "included" in self.state:
+            result["first_inclusion"] = self.stamp(self.state["included"])
+        for kind, unit, labels in (("blocks", self.size, ("block","miss")),
+                                  ("sync", self.size*self.period, ("committee",))):
+            if kind not in self.state:
+                continue
+            lo, hi = self.state[kind]
+            begin = max(lo*unit, self.info["start"]*self.size)
+            if kind == "sync":
+                begin = max(begin, self.info["fork"]*self.size)
+            end = min((hi+1)*unit, (self.info["end"]+1)*self.size)
+            window = dict(start=self.stamp(begin), end=self.stamp(end)-1,
+                          complete=begin == max(self.info["start"], self.info["fork"] if kind == "sync" else 0)*self.size,
+                          days=(end-begin)*self.info["seconds"]/DAY)
+            for label in labels:
+                if label == "miss" and self.state.get("headers_only"):
+                    continue
+                times = [(self.stamp(slot),n) for slot,n in self.db.execute(
+                    "SELECT slot,n FROM events WHERE scope=? AND kind=? AND slot>=? AND slot<?",
+                    (self.scope,label,begin,end))]
+                window[label] = [sum(n for t,n in times if t >= now-days*DAY) for days in (30,365)]
+                window[label].append(sum(n for t,n in times))
+            result[kind] = window
+        return result
+
+
+def batch(path, url, stop):
+    """All network work is off the request path. Pause each unavailable lane independently."""
+    global latest
+    api = Local(url, stop)
+    info = identify(api)
+    with closing(sqlite3.connect(path, timeout=3)) as db:
+        scan = Scan(db, api, info)
+        errors = {}
+        latest = scan.report(time.time())
+        deadline = time.monotonic() + 240
+        for turn in range(240):
+            progress = False
+            for lane in ("blocks", "sync", "vote"):
+                if stop.is_set():
+                    return
+                if lane in errors:
+                    continue
+                try:
+                    progress |= scan.first_vote() if lane == "vote" else scan.advance(lane)
+                except (Unavailable, ValueError, TypeError, KeyError, OSError, http.client.HTTPException):
+                    # In particular, a pruned state is never counted as zero.
+                    errors[lane] = "History unavailable · will retry"
+            done = not progress or time.monotonic() >= deadline
+            if turn % 5 == 0 or done:
+                latest = dict(scan.report(time.time()), errors=errors.copy())
+            if done:
+                return
+
+
+async def monitor(settings):
+    import threading
+    global latest
+    if not settings.container_validator or "," in settings.container_validator:
+        latest = {"status": "Requires one validator metrics endpoint"}
+        return
+    path = os.environ["HISTORY_PATH"] + ".beacon"
+    stop = threading.Event()
+    try:
+        while True:
+            try:
+                await asyncio.to_thread(batch, path, settings.beacon_api, stop)
+            except Unavailable as exc:
+                latest = {"status": str(exc)}
+            except Exception:
+                # Keep endpoint URLs and validator identifiers out of errors.
+                latest = {"status": "Local Beacon history unavailable · will retry"}
+            await asyncio.sleep(60)
+    finally:
+        stop.set()

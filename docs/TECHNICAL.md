@@ -392,3 +392,13 @@ Let x equal scheduled validators minus one. Round each limit to the nearest inte
 Fully missed consecutive epochs also trigger Warning and Down at 3 and 5 during recovery or 2 and 3 thereafter. An epoch gap breaks the streak. For a single validator this measures consecutive misses. Counts only combine samples with the same scheduled population size. Down takes precedence. Independent container and vote-quality checks still apply.
 
 Proposal times use dated logs when available. Existing rows retain first observation time unless earlier evidence is imported. Committee history uses first observed membership in each period. Membership and proposal celebrations follow data refreshes rather than a fixed duration. Scheduled epoch and slot progression can only bound a selection when exact start or end logs are absent.
+
+## Finalized Beacon history
+
+The optional worker uses the configured loopback Beacon HTTP port without redirects or proxies. It resolves local Prysm keys against the finalized registry in batches. Public keys are never returned to dashboard clients or stored by the scanner. Local Beacon access logs may record query parameters. Each history is scoped by the genesis validators root and a digest of the validator indices. Manage the SQLite file as private data.
+
+Only complete epochs before the finalized checkpoint are processed. The scanner extends each range forward for new results and works backward to first activation, or the committee fork if later. A transaction commits matched slots or period membership counts with the range cursor. Already checked empty epochs are covered by the cursor too. The worker reads network timing from the local node. Each committee membership is dated to its period boundary, limited by activation and fork. The current period is counted once.
+
+[Beacon REST API](https://github.com/ethereum/beacon-APIs/blob/master/beacon-node-oapi.yaml) proposer duties identify candidate slots. The worker compares canonical headers and only treats a missing slot as skipped when a later canonical block links to a parent before it. When duties cannot be retrieved it can fall back to individual headers, saving even partial epoch progress. Missing assignments suppress missed-proposal totals. A gap stops the affected scan until retry.
+
+The attestation scan works forward independently. It matches aggregation bits to committee members, accounting for the SSZ delimiter and multi-committee offsets. The first finalized inclusion stops that scan. It cannot establish the first signature or that these keys were always on this machine. Incomplete responses or unavailable historical states are never extrapolated.

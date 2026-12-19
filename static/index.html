@@ -227,6 +227,37 @@
         </div>
       </template>
 
+      <template x-if="data?.containers?.verified">
+        <div class="verified">
+          <h3>Finalized Beacon history</h3>
+          <p class="hint" x-show="verified().status" x-text="verified().status"></p>
+          <template x-if="!verified().status">
+            <div>
+              <p class="hint">Current validator keys · counts cover only the dates checked. Local submissions are shown separately above.</p>
+              <div class="cards">
+                <template x-for="item in [['blocks','Canonical blocks','block'],['sync','Sync memberships','committee']]" :key="item[0]">
+                  <article class="card">
+                    <p class="label" x-text="item[1]"></p>
+                    <p class="figure" x-text="verified()[item[0]]?.[item[2]]?.[2] ?? '—'"></p>
+                    <p class="hint" x-show="verified()[item[0]]" x-text="'30 days · ' + (verified()[item[0]]?.[item[2]]?.[0] ?? '—') + '   /   365 days · ' + (verified()[item[0]]?.[item[2]]?.[1] ?? '—')"></p>
+                    <p class="hint" x-show="item[0] === 'blocks'" x-text="'Missed proposals · ' + (verified().blocks?.miss?.[2] ?? 'Unavailable')"></p>
+                    <p class="hint" x-text="coverage(verified()[item[0]])"></p>
+                    <p class="hint level-warn" x-text="verified().errors?.[item[0]] || ''"></p>
+                  </article>
+                </template>
+                <article class="card">
+                  <p class="label">Earliest activation</p>
+                  <p x-text="hidden ? 'Hidden' : chainDate(verified().activation)"></p>
+                  <p class="label">First attestation included</p>
+                  <p x-text="hidden ? 'Hidden' : verified().first_inclusion ? chainDate(verified().first_inclusion) : 'Not yet verified'"></p>
+                  <p class="hint" x-show="!hidden && !verified().first_inclusion && verified().vote_through" x-text="'Checked through ' + chainDate(verified().vote_through)"></p>
+                  <p class="hint level-warn" x-text="verified().errors?.vote || ''"></p>
+                </article>
+              </div>
+            </div>
+          </template>
+        </div>
+      </template>
       </div>
       <div class="panel-group" :style="{order: panelOrder.indexOf('fees')}">
         <div class="panel-heading">

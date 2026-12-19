@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__, reboot, lan
-from app.collectors import activity, recipients
+from app.collectors import activity, recipients, verified
 from app.collectors.chain import collect_chain
 from app.collectors.containers import collect_containers, display_logs
 from app.collectors.host import collect_host
@@ -38,13 +38,18 @@ async def _monitor():
 
 @asynccontextmanager
 async def lifespan(app):
-    worker = asyncio.create_task(_monitor()) if os.getenv("HISTORY_PATH") else None
+    workers = []
+    if os.getenv("HISTORY_PATH"):
+        workers.append(asyncio.create_task(_monitor()))
+        if os.getenv("BEACON_HISTORY", "on").lower() not in ("off", "false", "0"):
+            workers.append(asyncio.create_task(verified.monitor(get_settings())))
     try:
         async with lan.listener(app):
             yield
     finally:
-        if worker:
+        for worker in workers:
             worker.cancel()
+        for worker in workers:
             with suppress(asyncio.CancelledError):
                 await worker
 
@@ -101,6 +106,8 @@ async def _snapshot() -> dict:
         chain = {}
     await recipients.enrich(containers, network, chain)
     await asyncio.to_thread(activity.collect, host, containers)
+    if verified.latest:
+        containers["verified"] = verified.latest
     for card in containers["containers"]:
         card.pop("_archive", None)
         metrics = card.get("prysm", {})
@@ -184,6 +191,13 @@ def redacted(snapshot: dict) -> dict:
     }
     network["ddns"] = {"configured": False}
     containers["error"] = None
+    # The activation and first inclusion dates are personal history.
+    for window in ("blocks", "sync"):
+        section = containers.get("verified", {}).get(window, {})
+        for field in ("start", "end", "complete"):
+            section.pop(field, None)
+    for field in ("activation", "first_inclusion", "vote_through"):
+        containers.get("verified", {}).pop(field, None)
     for card in containers["containers"]:
         card.update(name=None, image=None, detail=None)
         card.pop("logs", None)

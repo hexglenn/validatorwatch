@@ -69,6 +69,16 @@ function dashboard() {
       return mins < 1 ? "Just now" : mins < 60 ? mins + "m ago" :
         mins < 1440 ? Math.floor(mins/60) + "h " + mins%60 + "m ago" : Math.floor(mins/1440) + "d ago";
     },
+    verified() { return this.data?.containers?.verified || {}; },
+    chainDate(stamp) {
+      return stamp ? new Date(stamp * 1000).toISOString().slice(0, 16).replace("T", " ") + " UTC" : "—";
+    },
+    coverage(section) {
+      if (!section) return "Waiting for finalized history";
+      if (this.hidden) return section.days.toFixed(1) + " days checked";
+      return this.chainDate(section.start) + " to " + this.chainDate(section.end) +
+        (section.complete ? " · earliest eligible epoch reached" : " · partial history");
+    },
     dutyName(event) {
       const labels = {chosen:"Proposer selected · epoch ", submitted:"Block submitted · slot ",
         failed:"Proposal failed · slot ", committee:"Sync committee · period "};

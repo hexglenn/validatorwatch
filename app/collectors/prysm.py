@@ -141,7 +141,7 @@ def parse(lines, history=None):
     return result
 
 
-def status_counts(text):
+def status_counts(text, *, key_sink=None):
     """Read only aggregate counts. Reject duplicate or malformed account samples."""
     keys = set()
     statuses = []
@@ -168,6 +168,9 @@ def status_counts(text):
             active.add(match[1].lower())
     if not statuses:
         return {}
+    # Only the local history worker requests keys. Never include them in a snapshot.
+    if key_sink is not None:
+        key_sink.update(keys)
     # A gauge can remain after a validator exits. Require full active coverage.
     sync = sum(committee[key] for key in active) if active and active <= committee.keys() else None
     slots = sorted({proposal_slots[key] for key in active & proposal_slots.keys()})
@@ -176,7 +179,7 @@ def status_counts(text):
                 unknown=statuses.count(0), assigned=statuses.count(3) + statuses.count(4))
 
 
-def local_statuses():
+def local_statuses(*, key_sink=None):
     """Loopback only, no redirects, proxies or external validator lookups."""
     port = integer(os.getenv("VALIDATOR_METRICS_PORT", "8081"))
     if not port or port > 65535:
@@ -189,7 +192,7 @@ def local_statuses():
             limit = 16 * 1024 * 1024
             raw = response.read(limit + 1)
             if len(raw) <= limit:
-                return status_counts(raw.decode(errors="replace"))
+                return status_counts(raw.decode(errors="replace"), key_sink=key_sink)
     except (OSError, http.client.HTTPException):
         pass
     finally:

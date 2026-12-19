@@ -395,3 +395,8 @@ body.page.down :is(.banner, .card, .strip) {
   15%, 80% { opacity: .9; }
   to { transform: translateY(-108vh) rotate(180deg); }
 }
+
+.verified { margin: 1.5rem 0; }
+.verified h3 { font-size: 1.1rem; font-weight: 650; }
+.verified .cards { margin-top: .8rem; }
+.verified .label:not(:first-child) { margin-top: 1rem; }

@@ -164,6 +164,17 @@ sudo docker logs --timestamps validator 2>&1 | docker compose exec -T validatorw
 
 See [collection and retention details](docs/TECHNICAL.md#local-observations).
 
+## Finalized Beacon history
+
+The web dashboard and terminal details show local submissions and finalized chain counts separately. The scanner runs automatically in Compose for a single validator client with full public keys in Prysm metrics and a loopback Beacon HTTP API. It makes at most one Beacon request per second and pauses when the node reports it is syncing. Set `BEACON_HISTORY=off` in .env to disable it.
+
+- **Canonical blocks** counts finalized blocks by the currently configured keys. A submission in a log alone does not establish inclusion. Missed proposals require historical assignments and evidence of a skipped slot.
+- **Sync memberships** counts distinct local validators in each period, once per key per period.
+- **First attestation included** gives the time of the earliest finalized block found carrying a vote by any of these keys, starting at activation. It can differ from when the validator sent the vote.
+- Check the range under each count. The 30-day, 365-day and overall counts include only the part actually checked. Private mode shows duration instead of personal dates. Older historical states and duties may be unavailable on a pruned node.
+
+Progress and matching duties persist in `/data/activity.sqlite3.beacon` in the existing named volume. Updates resume on restart. The first scan can take days or longer. Changing networks or the activated key set starts a separate history. See [scan details](docs/TECHNICAL.md#finalized-beacon-history).
+
 ## Install host updates
 
 On an APT host with controls enabled, refresh the helper with `sudo bash ops/enable-reboot.sh` after pulling this version. **Install updates** appears before **Restart host** over configured LAN HTTPS or loopback. Confirm with the same host code. The fixed systemd job runs APT update and upgrade without removals, keeps existing configuration files on conflict, and never requests a reboot. Package scripts may restart Docker or other services and interrupt voting. Schedule maintenance accordingly. Start and reboot requests are blocked while updates run. Check `sudo journalctl -u validatorwatch-updates.service` for results if disconnected. Pending counts use the host cache and may lag.
