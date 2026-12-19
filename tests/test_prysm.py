@@ -43,3 +43,16 @@ def test_ubuntu_cache(tmp_path):
     (tmp_path / "run").mkdir()
     (tmp_path / "run/reboot-required").touch()
     assert maintenance(tmp_path) == {"updates": 12, "reboot": True, "age_hours": 0}
+
+
+def test_launch_summary_takes_priority_over_perfect_last_epoch():
+    data = parse([
+        'msg="Schedule for epoch 38" attesterCount=1',
+        'msg="Previous epoch aggregated voting summary" attestationInclusionPct="100%" epoch=37',
+        'msg="Vote summary since launch" attestationsInclusionPct="76%" correctlyVotedHeadPct="97%" '
+        'correctlyVotedSourcePct="100%" correctlyVotedTargetPct="100%" numberOfEpochs=16 '
+        'pctChangeCombinedBalance="-0.00203%" prefix=client',
+    ])
+    assert data["votes"] == {"Inclusion": 76, "Head": 97, "Source": 100, "Target": 100}
+    assert data["apy"] < 0 and data["apr"] < 0
+    assert "daily" not in data

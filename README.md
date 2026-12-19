@@ -9,7 +9,7 @@ ValidatorWatch is a status page for one PulseChain validator machine. It shows w
 On the validator machine:
 
 ```bash
-git clone --branch dashboard-updates https://github.com/hexglenn/validatorwatch ~/validatorwatch && bash ~/validatorwatch/install.sh
+git clone https://github.com/hexglenn/validatorwatch ~/validatorwatch && bash ~/validatorwatch/install.sh
 ```
 
 That clones into `~/validatorwatch`, writes a default `.env` if you do not have one, and starts the dashboard. Running it again is safe: it updates the checkout, migrates legacy defaults and keeps custom values, and rebuilds. It does not start a No-IP updater.
@@ -23,7 +23,7 @@ VALIDATORWATCH_REPO='https://example.com/validatorwatch.git' ./install.sh
 To put the files somewhere else, clone that path and run the script that lands there:
 
 ```bash
-git clone --branch dashboard-updates https://github.com/hexglenn/validatorwatch /opt/validatorwatch && bash /opt/validatorwatch/install.sh
+git clone https://github.com/hexglenn/validatorwatch /opt/validatorwatch && bash /opt/validatorwatch/install.sh
 ```
 
 ## Open the dashboard
