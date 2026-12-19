@@ -1,4 +1,7 @@
 function dashboard() {
+  // Keep Chart.js instances outside Alpine's reactive proxy. Proxying Chart.js
+  // options causes recursive lookups when the second reading updates the chart.
+  const charts = {};
   return {
     data: null,
     error: "",
@@ -9,7 +12,6 @@ function dashboard() {
     cpuHist: [],
     memHist: [],
     labels: [],
-    charts: {},
     timer: null,
 
     hidden: false,
@@ -315,8 +317,8 @@ function dashboard() {
     draw(refName, values, color) {
       const canvas = this.$refs[refName];
       if (!canvas || !window.Chart) return;
-      if (!this.charts[refName]) {
-        this.charts[refName] = new window.Chart(canvas, {
+      if (!charts[refName]) {
+        charts[refName] = new window.Chart(canvas, {
           type: "line",
           data: {
             labels: this.labels.slice(),
@@ -344,7 +346,7 @@ function dashboard() {
         });
         return;
       }
-      const chart = this.charts[refName];
+      const chart = charts[refName];
       chart.data.labels = this.labels.slice();
       chart.data.datasets[0].data = values.slice();
       chart.update();
