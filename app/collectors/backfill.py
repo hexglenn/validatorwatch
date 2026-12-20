@@ -11,6 +11,26 @@ from app.collectors import activity, prysm
 from app.config import get_settings
 
 
+def paced_lines(stream):
+    """Pace only the historical reader. Live monitoring uses a separate client."""
+    # Short batches keep bursts small. Count all input, even irrelevant lines.
+    # Thread CPU includes parsing by the caller but excludes other dashboard work.
+    wall, cpu = time.monotonic(), time.thread_time()
+    size = 0
+    for index, chunk in enumerate(stream, 1):
+        size += len(chunk)
+        yield from chunk.decode(errors="replace").splitlines()
+        if size < 65536 and index % 256:
+            continue
+        elapsed = time.monotonic() - wall
+        budget = max(size / (2 * 1024 * 1024), (time.thread_time() - cpu) / 0.10)
+        if budget > elapsed:
+            time.sleep(budget - elapsed)
+        # Never catch up with a burst after Docker stalls.
+        wall, cpu = time.monotonic(), time.thread_time()
+        size = 0
+
+
 def import_container(container, client, path):
     # Read from the previous scan's START so events arriving mid-scan are
     # included on the next pass. Observation keys deduplicate the overlap.
@@ -23,8 +43,7 @@ def import_container(container, client, path):
         row = db.execute("SELECT since FROM log_imports WHERE client=? AND container_id=?", key).fetchone()
         options = {"since": row[0]} if row and 0 < row[0] <= started else {}
         with closing(container.logs(stream=True, follow=False, timestamps=True, **options)) as stream:
-            lines = (line for chunk in stream for line in chunk.decode(errors="replace").splitlines())
-            first, events = prysm.retained_events(lines, started)
+            first, events = prysm.retained_events(paced_lines(stream), started)
         # Commit data and cursor together only after reaching the end of the stream.
         with db:
             if first or events:

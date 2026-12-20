@@ -4,10 +4,10 @@ ValidatorWatch monitors one PulseChain validator host, its clients and their dut
 
 ## TL;DR — Install or update
 
-Run this on the validator host with Git, Docker Compose and Docker access as your normal user. Use the same command to update an existing checkout of this project.
+Run this in Bash on the validator host as your normal user with curl, Git and Docker Compose access. It downloads and runs [install.sh](install.sh), which installs into `~/validatorwatch` or updates that checkout.
 
 ```bash
-if [ -d ~/validatorwatch/.git ]; then git -C ~/validatorwatch pull --ff-only; else git clone https://github.com/hexglenn/validatorwatch ~/validatorwatch; fi && bash ~/validatorwatch/install.sh
+bash <(curl -fsSL https://raw.githubusercontent.com/hexglenn/validatorwatch/main/install.sh)
 ```
 
 Press **Enter** for standard monitoring and local-only access on a fresh install. Open **http://127.0.0.1:8090** on the host or type **`validatorwatch`** after logging in again. On updates, Enter keeps your current settings.
@@ -213,7 +213,7 @@ Cumulative inclusion uses completed epochs since validator launch, falling back 
 - **Block proposals and sync committees** show rolling 30-day and 365-day observations. Live membership is separate. These are local records across restarts, not lifetime totals. Submitted does not guarantee acceptance. Committee history begins with available per-account metric observations. Stars follow observed selections until an outcome, slot progression or updated membership ends the indication. Polling can miss short duties.
 - **First attestation observed** is the earliest dated submission found for this client, including prior launches. Rotation and container replacement can remove earlier evidence. This is not an activation date.
 
-Startup checks up to 20,000 recent lines for a quick result. In the background, ValidatorWatch automatically streams all retained logs for each configured validator container on its first import. Large logs can temporarily increase disk reads and CPU use. Older proposals and the earliest observed submission may appear later. Each successful scan saves a checkpoint in the history volume. Later starts read from that checkpoint, and a replacement container gets its own scan.
+Startup checks up to 20,000 recent lines for a quick result. In the background, ValidatorWatch automatically streams all retained logs for each configured validator container on its first import. The importer processes one container at a time and paces itself to about 2 MiB/s and 10% of one CPU core, whichever is slower. This is about 9 minutes per GiB at full speed. Docker may use additional CPU and disk bandwidth to read or decompress logs. There is no total size or duration cutoff. Older proposals and the earliest observed submission may appear later. Each successful scan saves a checkpoint in the history volume. Later starts read from that checkpoint, and a replacement container gets its own scan.
 
 Only dated observations and scan progress are saved by the importer. Duplicate proposals count once. Deleted or rotated logs and past committee gauges cannot be recovered from this scan.
 

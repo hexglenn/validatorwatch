@@ -188,3 +188,21 @@ def test_background_log_import(tmp_path):
         assert db.execute("SELECT seen FROM observations WHERE kind='first_submission'").fetchone() == (1735689600,)
     finally:
         db.close()
+
+
+def test_history_pacing_keeps_all_lines(monkeypatch):
+    from types import SimpleNamespace
+    from app.collectors import backfill
+
+    delays = []
+    # First batch is bandwidth-bound, second is CPU-bound, third waited on Docker.
+    wall = iter([0, 0, 1, 1.01, 2, 3, 3])
+    cpu = iter([0, 0, 0, .02, .02, .02, .02])
+    monkeypatch.setattr(backfill, "time", SimpleNamespace(
+        monotonic=wall.__next__, thread_time=cpu.__next__, sleep=delays.append))
+    chunk = b"x" * 65535 + b"\n"
+    lines = list(backfill.paced_lines([chunk] * 3 + [b"end\n"]))
+    assert lines == ["x" * 65535] * 3 + ["end"]
+    assert len(delays) == 2
+    assert delays[0] == 1 / 32
+    assert abs(delays[1] - .19) < .00001
