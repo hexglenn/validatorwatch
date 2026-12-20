@@ -152,3 +152,42 @@ def test_unfinalized_metadata_never_counts_as_historical_evidence(monkeypatch):
     body["execution_optimistic"] = True
     with pytest.raises(v.Unavailable, match="optimistic"):
         get("v1/beacon/states/head/validators?id=1")
+
+
+def test_resume_across_history_gap_and_merge():
+    db = sqlite3.connect(":memory:")
+    blocked = {4}
+    def api(path, **opts):
+        if "proposer" in path:
+            raise v.Unavailable("Beacon HTTP 500")
+        slot = int(path.split("/")[-1])
+        if slot//2 in blocked:
+            raise v.Unavailable("Beacon HTTP 503")
+        return block(slot)
+    scan = v.Scan(db, api, info())
+    assert scan.advance("blocks")
+    scan.info["end"] = 6
+    with pytest.raises(v.Unavailable):
+        scan.advance("blocks")
+    assert scan.advance("blocks", newest=True)
+    scan = v.Scan(db, api, scan.info)
+    assert scan.advance("blocks")
+    window = scan.report(1200)["blocks"]
+    assert window["gaps"] == 1 and not window["complete"]
+    assert window["block"][2] == 6 and "miss" not in window
+    blocked.clear()
+    assert scan.advance("blocks") and scan.advance("blocks")
+    window = scan.report(1200)["blocks"]
+    assert "gaps" not in window and window["complete"]
+    assert window["block"][2] == 10
+
+
+def test_sync_uses_alternate_finalized_state():
+    def api(path):
+        if "/4/" in path:
+            raise v.Unavailable("Beacon HTTP 404")
+        assert "/6/" in path
+        return dict(validators=["7"])
+    scan = v.Scan(sqlite3.connect(":memory:"), api, info())
+    assert scan.advance("sync")
+    assert scan.report(1100)["sync"]["committee"][2] == 1

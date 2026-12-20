@@ -212,6 +212,10 @@ def redacted(snapshot: dict) -> dict:
         section = containers.get("verified", {}).get(window, {})
         for field in ("start", "end", "complete"):
             section.pop(field, None)
+    # The first-inclusion scan starts at activation. Its failing slot is private.
+    errors = containers.get("verified", {}).get("errors", {})
+    if "vote" in errors:
+        errors["vote"] = errors["vote"].partition(" at slot ")[0]
     for field in ("activation", "first_inclusion", "vote_through"):
         containers.get("verified", {}).pop(field, None)
     for card in containers["containers"]:

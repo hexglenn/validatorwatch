@@ -155,12 +155,13 @@ def included(att, committees, indices):
 
 
 class Scan:
-    """Persist a contiguous range plus only local positive events, atomically."""
+    """Persist checked ranges and local events atomically. Gaps stay unknown."""
     def __init__(self, db, api, info):
         self.db, self.api, self.info = db, api, info
         self.scope = info["scope"]
         self.size, self.period = info["size"], info["period"]
         self.ids = info["indices"]
+        self.target = None
         self.committees = {}
         db.execute("CREATE TABLE IF NOT EXISTS cursors (scope TEXT PRIMARY KEY, state TEXT)")
         db.execute("CREATE TABLE IF NOT EXISTS events (scope TEXT, kind TEXT, slot INTEGER, n INTEGER,"
@@ -178,8 +179,8 @@ class Scan:
             self.db.execute("INSERT OR REPLACE INTO cursors VALUES(?,?)",
                             (self.scope, json.dumps(self.state)))
 
-    def advance(self, kind):
-        """Catch up forward first, then work backwards. Never cross an unknown gap."""
+    def advance(self, kind, *, newest=False):
+        """Catch up forward first, then work backwards. Track gaps explicitly."""
         first, last = self.info["start"], self.info["end"]
         if kind == "sync":
             first, last = max(first, self.info["fork"])//self.period, last//self.period
@@ -187,11 +188,25 @@ class Scan:
             return False
         lo, hi = self.state.get(kind, [last+1, last])
         index = hi+1 if hi < last else lo-1
+        if newest:
+            # A gap must not permanently block newly finalized history.
+            if hi + 1 >= last:
+                return False
+            index = last
         if index < first:
             return False
+        self.target = index
         if kind == "sync":
             epoch = max(index*self.period, self.info["fork"], self.info["start"])
-            row = self.api(f"v1/beacon/states/{epoch*self.size}/sync_committees")
+            # The membership is fixed throughout a period. If the boundary
+            # state is unavailable, try a later finalized state in that period.
+            try:
+                row = self.api(f"v1/beacon/states/{epoch*self.size}/sync_committees")
+            except (Unavailable, TimeoutError):
+                later = min(self.info["end"], (index+1)*self.period-1)
+                if later <= epoch:
+                    raise
+                row = self.api(f"v1/beacon/states/{later*self.size}/sync_committees")
             members = set(map(int, row["validators"]))
             if not members:
                 raise Unavailable("Committee unavailable")
@@ -199,12 +214,27 @@ class Scan:
             events = [("committee", epoch*self.size, count)] if count else []
         else:
             events = self.proposals(index)
-        self.state[kind] = [min(lo,index), max(hi,index)]
+        # Keep earlier ranges until the backwards scan closes each gap.
+        older = self.state.setdefault(kind+"_older", [])
+        if newest:
+            older.append([lo, hi])
+            lo = hi = index
+        lo, hi = min(lo,index), max(hi,index)
+        while older and older[-1][1] + 1 >= lo:
+            lo = older.pop()[0]
+        self.state[kind] = [lo, hi]
         self.save(events)
         return True
 
     def proposals(self, epoch):
-        assigned = None if "slot_" + str(epoch) in self.state else duties(self.api, epoch, self.size)
+        assigned = None
+        if "slot_" + str(epoch) not in self.state:
+            try:
+                assigned = duties(self.api, epoch, self.size)
+            except (Unavailable, TimeoutError):
+                # An unavailable duties endpoint does not rule out canonical headers.
+                # Header verification retains all normal finality checks.
+                pass
         events = []
         if assigned is None:
             # Older clients may retain finalized blocks but not past assignments.
@@ -235,7 +265,11 @@ class Scan:
         slot = self.state.get("next_vote", start+1)
         if slot >= (self.info["end"]+1)*self.size:
             return False
-        rows = self.api(f"v2/beacon/blocks/{slot}/attestations", missing=True)
+        self.target = slot
+        try:
+            rows = self.api(f"v2/beacon/blocks/{slot}/attestations", missing=True)
+        except (Unavailable, TimeoutError):
+            rows = None
         if rows is None:
             rows = self.api(f"v1/beacon/blocks/{slot}/attestations", missing=True)
         if rows is None:
@@ -275,15 +309,21 @@ class Scan:
             if kind == "sync":
                 begin = max(begin, self.info["fork"]*self.size)
             end = min((hi+1)*unit, (self.info["end"]+1)*self.size)
+            older = self.state.get(kind+"_older", [])
+            ranges = [(a*unit, (b+1)*unit) for a,b in older] + [(begin,end)]
+            last_epoch = self.info["end"] if kind == "blocks" else self.info["end"] // self.period
             window = dict(start=self.stamp(begin), end=self.stamp(end)-1,
-                          complete=begin == max(self.info["start"], self.info["fork"] if kind == "sync" else 0)*self.size,
+                          complete=hi >= last_epoch and begin == max(self.info["start"], self.info["fork"] if kind == "sync" else 0)*self.size,
                           days=(end-begin)*self.info["seconds"]/DAY)
+            if older:
+                window["gaps"] = len(older)
+                window["days"] += sum((b-a)*self.info["seconds"]/DAY for a,b in ranges[:-1])
             for label in labels:
                 if label == "miss" and self.state.get("headers_only"):
                     continue
                 times = [(self.stamp(slot),n) for slot,n in self.db.execute(
                     "SELECT slot,n FROM events WHERE scope=? AND kind=? AND slot>=? AND slot<?",
-                    (self.scope,label,begin,end))]
+                    (self.scope,label,ranges[0][0],end)) if any(a <= slot < b for a,b in ranges)]
                 window[label] = [sum(n for t,n in times if t >= now-days*DAY) for days in (30,365)]
                 window[label].append(sum(n for t,n in times))
             result[kind] = window
@@ -296,11 +336,11 @@ def progress_label(row):
     if state == "complete":
         return "Up to date"
     if state == "retry":
-        return "Waiting to retry"
+        return "Retry scheduled"
     label = "Scanning..." if state == "scanning" else "Between batches"
     if "percent" not in row:
         return label
-    label += f"  {min(99.9, row['percent']):.1f}%"
+    label += "  <0.1%" if 0 < row["percent"] < .1 else f"  {min(99.9, row['percent']):.1f}%"
     seconds = row.get("eta")
     if seconds is None:
         return label + "  |  Measuring speed"
@@ -333,6 +373,7 @@ class Pace:
             total = max(0, last - first + 1)
             lo, hi = scan.state.get(kind, (last+1, last))
             done = max(0, min(last, hi) - max(first, lo) + 1)
+            done += sum(b-a+1 for a,b in scan.state.get(kind+"_older", []))
             state = ("retry" if kind in errors else "complete" if done == total
                      else "waiting" if resting else "scanning")
             row = result[kind] = dict(state=state, done=done, total=total)
@@ -374,6 +415,7 @@ def batch(path, url, stop, pace):
         def publish(resting=False):
             global latest
             latest = dict(scan.report(time.time()), errors=errors.copy(),
+                          checked=int(time.time()), retry_at=int(time.time())+60 if resting else None,
                           progress=pace.progress(scan, errors, time.monotonic(), resting))
 
         publish()
@@ -387,9 +429,22 @@ def batch(path, url, stop, pace):
                     continue
                 try:
                     progress |= scan.first_vote() if lane == "vote" else scan.advance(lane)
-                except (Unavailable, ValueError, TypeError, KeyError, OSError, http.client.HTTPException):
-                    # In particular, a pruned state is never counted as zero.
-                    errors[lane] = "History unavailable · will retry"
+                except (Unavailable, ValueError, TypeError, KeyError, OSError, http.client.HTTPException) as exc:
+                    # Only controlled error messages may reach the UI. Never
+                    # include request URLs, validator keys or raw API payloads.
+                    unit = {"blocks": "epoch", "sync": "period", "vote": "slot"}[lane]
+                    reason = (str(exc) if isinstance(exc, Unavailable) else
+                              "Beacon request timed out" if isinstance(exc, TimeoutError) else
+                              "Beacon connection failed" if isinstance(exc, OSError) else
+                              "Incomplete Beacon response")
+                    errors[lane] = f"{reason} at {unit} {scan.target}"
+                    if lane != "vote":
+                        try:
+                            if scan.advance(lane, newest=True):
+                                del errors[lane]
+                                progress = True
+                        except (Unavailable, ValueError, TypeError, KeyError, OSError, http.client.HTTPException):
+                            pass
             done = not progress or time.monotonic() >= deadline
             publish(resting=done)
             if done:
