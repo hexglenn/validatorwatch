@@ -58,7 +58,7 @@ Use the [install or update command](#tldr--install-or-update) above.
 
 At **Allow LAN monitoring?**, press **Enter** for local-only HTTP (`http://127.0.0.1:8090`) or type **y** to allow monitoring from private IPv4 networks (`http://<validator-IP>:8090`). The installer saves your choice before starting the dashboard. Unattended fresh installs stay local. On updates, Enter keeps your current HTTP setting.
 
-At **Use public history?**, press **Enter** to keep history local on a fresh install. Choose **Y** for missing committee and attestation data or **A** to also speed up older proposal searches. [Review privacy and request volume](#optional-public-history) before enabling either. On updates, Enter keeps your choice and **N** disables future public history requests.
+At **Use public history?**, press **Enter** to keep history local on a fresh install. Choose **Y** to fill gaps in sync committee and first attestation history and accelerate proposal searches. [Review privacy and request volume](#optional-public-history) before enabling public history. On updates, Enter keeps your choice and **N** disables future public history requests.
 
 LAN monitoring has no login or encryption. Limit access with your firewall. The installer does not open firewall ports. Optional HTTPS on 8091 is configured separately in option 2. You can keep HTTP local and use HTTPS for LAN access. Selecting local-only HTTP does not turn off previously enabled HTTPS.
 
@@ -250,8 +250,9 @@ Run the installer again to change this setting. Both monitoring modes support it
 | Choice | PUBLIC_BEACON_HISTORY | What it does |
 |---|---|---|
 | N (fresh default) | off | Uses only your local node for Beacon history. |
-| Y | fallback | When local history is unavailable, checks historical sync memberships and searches for the first included attestation. |
-| A | accelerated | Includes Y and requests a whole proposer schedule when local assignments are unavailable. |
+| Y | accelerated | Retrieves missing sync committee and first attestation data and requests historical proposer schedules when local assignments are unavailable. |
+
+If you previously chose limited public access (`fallback`), Enter preserves that setting. Select **Y** to enable proposal searches too.
 
 The [PulseChain Beacon API](https://rpc-beacon.pulsechain.com/eth/v1/validator/duties/proposer/350000) sees your IP and requested slots and epochs. Those dates may reveal approximate activation time. Matching stays on your host. ValidatorWatch sends no validator keys, indices or logs. You trust the provider for historical coverage, committee data and attestation records. It has no role in signing or live duties.
 

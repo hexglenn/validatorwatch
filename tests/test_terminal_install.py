@@ -155,9 +155,13 @@ apply_http <<< ""
 grep -qx BIND_ADDRESS=127.0.0.1 .env
 [[ -z ${BIND_ADDRESS+x} ]]
 grep -qx PUBLIC_BEACON_HISTORY=off .env
-apply_http <<< $'n\\ny'
-grep -qx PUBLIC_BEACON_HISTORY=fallback .env
 apply_http <<< $'n\\na'
+grep -qx PUBLIC_BEACON_HISTORY=off .env
+echo PUBLIC_BEACON_HISTORY=fallback >> .env
+apply_http <<< ""
+grep -qx PUBLIC_BEACON_HISTORY=fallback .env
+apply_http <<< $'n\\ny'
+grep -qx PUBLIC_BEACON_HISTORY=accelerated .env
 apply_http <<< ""
 grep -qx PUBLIC_BEACON_HISTORY=accelerated .env
 apply_http <<< $'n\\nn'

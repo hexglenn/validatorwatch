@@ -150,14 +150,18 @@ if [[ -t 0 && "$mode" != 3 ]]; then
   echo "Optional public history from rpc-beacon.pulsechain.com"
   echo "The provider sees your IP and requested slots/epochs, which may reveal activation time."
   echo "Validator matching stays local. Public records are trusted for historical statistics."
-  echo "Y fills missing sync committee and first inclusion data."
-  echo "A also requests old proposer schedules (up to one request per missing epoch, potentially hundreds of thousands)."
-  while read -r -p "Use public history? [n=off, y=fallback, a=accelerated, Enter=$public_mode] " answer; do
+  echo "Y fills gaps in sync committee and first attestation history and speeds up proposal searches."
+  echo "Older proposal schedules may require hundreds of thousands of requests."
+  case "$public_mode" in
+    accelerated) history_prompt="Y/n, Enter keeps enabled" ;;
+    fallback) history_prompt="y/n, Enter keeps previous limited access" ;;
+    off) history_prompt="y/N, default no" ;;
+  esac
+  while read -r -p "Use public history? [$history_prompt] " answer; do
     case "$answer" in
       "") break ;;
       n|N|no|No|NO) public_mode=off; break ;;
-      y|Y|yes|Yes|YES) public_mode=fallback; break ;;
-      a|A) public_mode=accelerated; break ;;
+      y|Y|yes|Yes|YES) public_mode=accelerated; break ;;
     esac
   done
 fi
