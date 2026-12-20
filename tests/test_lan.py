@@ -75,3 +75,11 @@ def test_port_migration(monkeypatch, tmp_path):
         monkeypatch.setenv("PORT", raw)
         (tmp_path / ".env").write_text("PORT=" + raw)
         assert get_settings().port == http_port() == watch.default_port() == expected
+
+
+def test_http_monitoring_scope(monkeypatch):
+    monkeypatch.setenv("HTTP_LAN_ONLY", "1")
+    for addr, expected in (("127.0.0.1", 200), ("192.168.1.22", 200), ("10.5.1.1", 200),
+                           ("172.16.2.1", 200), ("172.32.0.1", 403), ("203.0.113.8", 403)):
+        c = TestClient(app, client=(addr, 45100))
+        assert c.get("/api/health", headers={"X-Forwarded-For":"127.0.0.1"}).status_code == expected

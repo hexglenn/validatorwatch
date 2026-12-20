@@ -28,6 +28,15 @@ def configured():
     return None
 
 
+def private_http_peer(request):
+    """Use the actual socket peer, never proxy headers, for HTTP LAN mode."""
+    try:
+        peer = ipaddress.IPv4Address(request.client.host)
+    except (AttributeError, ValueError):
+        return False
+    return peer.is_loopback or any(peer in block for block in PRIVATE)
+
+
 def allowed(request):
     # Uvicorn proxy header handling is disabled for both listeners. Never
     # trust forwarded addresses, Host aliases or a TLS-terminating proxy.

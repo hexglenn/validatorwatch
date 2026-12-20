@@ -79,7 +79,7 @@ choose_mode() {
   echo
   echo "Choose a ValidatorWatch installation"
   if [[ $installed == yes ]]; then
-    echo "  1) Update monitoring and keep current host controls and LAN settings (default)"
+    echo "  1) Update monitoring and keep current host controls (default)"
     echo "  2) Update or reconfigure host controls and LAN access (sudo)"
     echo "  3) Remove host controls and LAN HTTPS, keep monitoring (sudo)"
   else
@@ -108,40 +108,63 @@ choose_mode() {
 }
 choose_mode
 
-env_file="${TARGET}/.env"
-if [[ -f "${env_file}" ]]; then
-  # Preserve custom endpoints, comments and unrelated settings. Never source .env.
-  tmp=$(mktemp "${env_file}.XXXXXX")
-  awk '
-    /^PORT=/ { port=1; if ($0 ~ /^PORT=(8080|8091)[[:space:]]*$/) $0="PORT=8090" }
-    /^BEACON_API=/ { api=1; if ($0 == "BEACON_API=http://127.0.0.1:5052") $0="BEACON_API=http://127.0.0.1:3500" }
-    { print }
-    END {
-      if (!port) print "PORT=8090"
-      if (!api) print "BEACON_API=http://127.0.0.1:3500"
-    }' "$env_file" > "$tmp"
-  mv -- "$tmp" "$env_file"
-else
-  cat > "${env_file}" << 'EOF'
-CONTAINER_GETH=geth
-CONTAINER_BEACON=beacon
-CONTAINER_VALIDATOR=validator
-CONTAINER_MEVBOOST=mev-boost
-BIND_ADDRESS=0.0.0.0
-PORT=8090
-GETH_P2P_PORT=30303
-BEACON_P2P_PORT=12000,13000
-BEACON_API=http://127.0.0.1:3500
-EOF
-  chmod 600 "${env_file}"
-  echo "Wrote ${env_file}"
-fi
+# Choose the HTTP listener before Compose can start it. The optional HTTPS
+# host controls use a separate listener and are configured only in mode 2.
+choose_http() {
+  local current="$1" reply
+  http_choice=""
+  [[ -n "$current" ]] || http_choice=127.0.0.1
+  [[ -t 0 && "$mode" != 3 ]] || return 0
+  echo
+  echo "HTTP dashboard access (monitoring only)"
+  echo "LAN access is unencrypted and has no login. Restrict it to trusted devices with your firewall."
+  if [[ -n "$current" ]]; then
+    echo "Current HTTP bind: $current. Existing HTTPS controls are separate."
+    while read -r -p "Allow LAN monitoring? [Enter=keep, y=LAN, n=local only] " reply; do
+      case "$reply" in
+        "") return 0 ;;
+        y|Y|yes|YES|Yes) http_choice=0.0.0.0; return 0 ;;
+        n|N|no|NO|No) http_choice=127.0.0.1; return 0 ;;
+      esac
+    done
+  else
+    read -r -p "Allow LAN monitoring? [y/N, default local only] " reply || return 0
+    case "$reply" in y|Y|yes|YES|Yes) http_choice=0.0.0.0 ;; esac
+  fi
+  return 0
+}
 
-cd "${TARGET}"
+env_file="${TARGET}/.env"
+cd "$TARGET"
+if [[ ! -f "$env_file" ]]; then
+  # Start with no saved bind so unattended and fresh installs default to local.
+  sed '/^BIND_ADDRESS=/d' .env.example > "$env_file"
+  chmod 600 "$env_file"
+fi
+current_bind=$(awk -F= '/^[[:space:]]*(export[[:space:]]+)?BIND_ADDRESS[[:space:]]*=/ {value=$2} END {print value}' "$env_file")
+choose_http "$current_bind"
+# Preserve unrelated settings. Never execute the contents of .env.
+tmp=$(mktemp "${env_file}.XXXXXX")
+awk -v choice="$http_choice" '
+  /^PORT=/ { port=1; if ($0 ~ /^PORT=(8080|8091)[[:space:]]*$/) $0="PORT=8090" }
+  /^BEACON_API=/ { api=1; if ($0 == "BEACON_API=http://127.0.0.1:5052") $0="BEACON_API=http://127.0.0.1:3500" }
+  choice && /^[[:space:]]*(export[[:space:]]+)?(BIND_ADDRESS|HTTP_LAN_ONLY)[[:space:]]*=/ {next}
+  { print }
+  END {
+    if (!port) print "PORT=8090"
+    if (!api) print "BEACON_API=http://127.0.0.1:3500"
+    if (choice) {
+      print "BIND_ADDRESS=" choice
+      print "HTTP_LAN_ONLY=1"
+    }
+  }' "$env_file" > "$tmp"
+mv -- "$tmp" "$env_file"
+# Compose would otherwise let an exported wildcard override local-only.
+unset BIND_ADDRESS HTTP_LAN_ONLY
 docker compose up -d --build
 
 port="8090"
-bind="0.0.0.0"
+bind="127.0.0.1"
 while IFS= read -r line || [[ -n "${line}" ]]; do
   case "${line}" in
     ''|\#*) continue ;;

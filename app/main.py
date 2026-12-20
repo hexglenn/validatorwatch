@@ -62,6 +62,9 @@ _status_guard = asyncio.Lock()
 
 @app.middleware("http")
 async def no_store(request, call_next):
+    if (request.scope["scheme"] == "http" and os.getenv("HTTP_LAN_ONLY") == "1"
+            and not lan.private_http_peer(request)):
+        return Response(status_code=403)
     if request.scope["scheme"] == "https" and not lan.allowed(request):
         return Response(status_code=403)
     response = await call_next(request)

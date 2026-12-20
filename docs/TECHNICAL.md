@@ -4,7 +4,7 @@ Day-to-day install, the dashboard URL, and stopping or updating are in the [READ
 
 ValidatorWatch is a single-container status page for one PulseChain validator PC. Leave it open in a browser. It shows whether that machine, its four client containers, its public address, and its path to the internet are fine.
 
-**Never expose either dashboard port to the public internet.** The installer defaults to all IPv4 interfaces on port 8090 unless configured otherwise. The [recommended installation](../README.md#install) binds HTTP to loopback before startup. Optional LAN HTTPS on 8091 is configured separately. [Verify dashboard access](#verify-dashboard-access) before use.
+**Never expose either dashboard port to the public internet.** The [installer](../README.md#install) defaults to loopback on port 8090 for new setups. LAN monitoring is opt-in. Optional LAN HTTPS on 8091 is configured separately. [Verify dashboard access](#verify-dashboard-access) before use.
 
 Starting containers, installing updates and rebooting require the optional host helper and confirmation. Monitoring requires no login. The dashboard includes the following readings.
 
@@ -153,7 +153,8 @@ Copy `.env.example` to `.env` next to `docker-compose.yml`. Compose picks those 
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `BIND_ADDRESS` | `0.0.0.0` | IP to listen on. Must be an address, not a hostname. `0.0.0.0` is every interface. `127.0.0.1` keeps the page on this machine. |
+| `BIND_ADDRESS` | `127.0.0.1` in Compose | IP to listen on. Must be an address, not a hostname. `0.0.0.0` is every interface. `127.0.0.1` keeps the page on this machine. |
+| `HTTP_LAN_ONLY` | `1` for new installer choices | HTTP accepts loopback and private IPv4 peers only. Existing deployments without this setting keep their previous policy until you select a new access mode. |
 | `PORT` | `8090` | HTTP port. |
 | `CONTAINER_GETH` | `geth` | Execution container name. |
 | `CONTAINER_BEACON` | `beacon` | Beacon container name. |
@@ -262,6 +263,8 @@ For an unprivileged backend, see [basic monitoring without Docker access](../REA
 - The k3s Deployment drops the service-account token (`automountServiceAccountToken: false`). It does not need the Kubernetes API.
 
 ### Verify dashboard access
+
+The installer binds local HTTP to 127.0.0.1. LAN mode uses 0.0.0.0 and checks the actual connecting IPv4 address against loopback and the three RFC 1918 ranges. A proxy or NAT gateway can appear as a trusted client. This check does not replace the firewall. Direct Python launches outside Compose must set BIND_ADDRESS explicitly for local-only access.
 
 The supplied Linux Compose file uses [host networking](https://docs.docker.com/engine/network/drivers/host/). Docker [creates no filtering rules for this mode](https://docs.docker.com/engine/network/packet-filtering-firewalls/). Check the host input firewall and router separately. Skipping router forwarding alone leaves LAN routes intact. A public interface, permissive cloud firewall or public proxy can expose a service without a router port forward.
 

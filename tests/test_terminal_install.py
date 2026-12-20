@@ -133,3 +133,44 @@ rm() { echo "remove $*" >> actions; }
         else:
             assert result.returncode == 0 and "disable --now validatorwatch-reboot.socket" in calls
             assert "reboot.code" in calls and "lan.key" in calls and "daemon-reload" in calls
+
+
+def test_http_install_choices(tmp_path):
+    bash = shutil.which("bash") if os.name != "nt" else r"C:\Program Files\Git\bin\bash.exe"
+    if not bash or not Path(bash).exists():
+        pytest.skip("Bash unavailable")
+    script = Path("install.sh").read_text(encoding="utf8")
+    step = script[script.index("choose_http() {"):script.index("docker compose up -d --build")]
+    step = step.replace("-t 0", "$interactive == yes")
+    fixture = """
+set -euo pipefail
+TARGET=$PWD
+mode=1
+apply_http() {
+""" + step + """
+}
+interactive=yes
+export BIND_ADDRESS=0.0.0.0
+apply_http <<< ""
+grep -qx BIND_ADDRESS=127.0.0.1 .env
+[[ -z ${BIND_ADDRESS+x} ]]
+echo CUSTOM=keep >> .env
+apply_http <<< y
+apply_http <<< ""
+grep -qx BIND_ADDRESS=0.0.0.0 .env
+grep -qx HTTP_LAN_ONLY=1 .env
+grep -qx CUSTOM=keep .env
+[[ $(grep -c '^BIND_ADDRESS=' .env) == 1 ]]
+apply_http <<< n
+grep -qx BIND_ADDRESS=127.0.0.1 .env
+mv .env saved
+apply_http <<< y
+grep -qx BIND_ADDRESS=0.0.0.0 .env
+mv .env saved2
+interactive=no
+apply_http <<< y
+grep -qx BIND_ADDRESS=127.0.0.1 .env
+"""
+    shutil.copyfile(".env.example", tmp_path/".env.example")
+    (tmp_path/"http.sh").write_bytes(fixture.encode())
+    subprocess.run([bash, "--noprofile", "--norc", "http.sh"], cwd=tmp_path, check=True)

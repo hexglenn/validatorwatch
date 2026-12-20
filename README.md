@@ -15,7 +15,7 @@ ValidatorWatch monitors one PulseChain validator host, its clients and their dut
 ## Before you install
 
 1. **Isolate the validator.** Use [network segmentation](https://www.cisa.gov/sites/default/files/2023-01/layering-network-security-segmentation_infographic_508_0.pdf) to put it on a dedicated network or VLAN. Block access from everyday PCs, guest Wi-Fi and Internet of Things (IoT) devices such as cameras and smart TVs. Enforce separation with firewall rules between networks. Allow management traffic only from a trusted admin device.
-2. **Start with local access.** The installer normally binds HTTP to all IPv4 interfaces. Devices on the LAN may reach it even with no router port forwarding. The example below limits HTTP to this host before the first start. For remote access, use [SSH forwarding](#local-or-ssh-access).
+2. **Start with local access.** Fresh installs default to local-only HTTP. If you opt into LAN access, other devices can reach the dashboard even without router port forwarding. For remote access, use [SSH forwarding](#local-or-ssh-access).
 3. **Keep host controls disabled unless needed.** If enabled, Start, Install updates and Restart host can affect validator uptime. Protect the reusable confirmation code like a password. Review the source before installing or updating because the full Compose setup has privileged [Docker and host filesystem access](docs/TECHNICAL.md#security).
 
 | Dashboard port | Who can use it | Recommended setup |
@@ -33,23 +33,22 @@ ValidatorWatch monitors one PulseChain validator host, its clients and their dut
 
 ### Full monitoring with Docker
 
-Run the installer as your normal user with Docker access. **Press Enter for option 1** or type **2** to add host controls. Both modes include the same monitoring features.
+Run this one command on the validator host as your normal user with Docker access.
+
+```bash
+git clone https://github.com/hexglenn/validatorwatch ~/validatorwatch && bash ~/validatorwatch/install.sh
+```
+
+**Press Enter at both prompts for standard monitoring with local-only access.** Both installation modes include the same monitoring features.
 
 | Choice | What happens |
 | --- | --- |
 | **1. Standard monitoring (default)** | No sudo prompt. A fresh installation has no host controls. An update preserves existing controls and LAN settings. |
 | **2. Monitoring + host controls** | Adds Start, Install updates and Restart host. Choose local/SSH or LAN HTTPS, then authorize setup with sudo. The helper sets geth, beacon and validator to restart automatically. Verify that no other machine signs with these keys. |
 
-For a fresh local-only installation, run these commands on the validator host. Leave direct LAN HTTPS disabled if prompted.
+At **Allow LAN monitoring?**, press **Enter** for local-only HTTP (`http://127.0.0.1:8090`) or type **y** to allow monitoring from private IPv4 networks (`http://<validator-IP>:8090`). The installer saves your choice before starting the dashboard. Unattended fresh installs stay local. On updates, Enter keeps your current HTTP setting.
 
-```bash
-git clone https://github.com/hexglenn/validatorwatch ~/validatorwatch &&
-cd ~/validatorwatch &&
-sed 's/^BIND_ADDRESS=.*/BIND_ADDRESS=127.0.0.1/' .env.example > .env &&
-bash install.sh
-```
-
-The installer updates the checkout, migrates legacy defaults, preserves custom settings and starts the dashboard. Check that no existing LAN HTTPS configuration or exported environment variable overrides your intended access settings. It does not start a No-IP updater. To install in another directory, substitute the same path in the first two lines. Review any custom repository before using `VALIDATORWATCH_REPO`.
+LAN monitoring has no login or encryption. Limit access with your firewall. The installer does not open firewall ports. Optional HTTPS on 8091 is configured separately in option 2. You can keep HTTP local and use HTTPS for LAN access. Selecting local-only HTTP does not turn off previously enabled HTTPS.
 
 The terminal shortcut defaults to Yes. Optional MEV-Boost installation defaults to No and is offered only when no existing installation is detected. Neither choice requires the host controls helper.
 
@@ -147,7 +146,7 @@ Open `http://127.0.0.1:8090` locally or use [SSH forwarding](#local-or-ssh-acces
 
 ## Configuration
 
-Settings live in `~/validatorwatch/.env`. The recommended local-only HTTP configuration for one validator is shown below. Without an explicit setting, the installer and Compose default to all IPv4 interfaces.
+Settings live in `~/validatorwatch/.env`. The recommended local-only HTTP configuration for one validator is shown below. The installer and Compose default to loopback when no address is set.
 
 ```bash
 CONTAINER_GETH=geth
@@ -250,7 +249,7 @@ cd ~/validatorwatch && git pull --ff-only && bash install.sh
 ```
 
 1. Choose **2** to authorize host setup with sudo, set the Docker restart policy to `always` for geth, beacon and validator in that order, and register the current container IDs. This allows Docker to start the validator on boot. First verify that these keys cannot sign on another host. MEV-Boost keeps its existing restart policy.
-2. Choose **Yes** for LAN HTTPS and select your host’s private IPv4 address with its subnet prefix. The installer prints the HTTPS address and certificate fingerprint. Reserve the IP on your router. Choosing **No** at this second prompt selects local/SSH-only controls. The installer restarts only the dashboard to load the new configuration.
+2. Choose **Yes** for LAN HTTPS and select your host’s private IPv4 address with its subnet prefix. The installer prints the HTTPS address and certificate fingerprint. Reserve the IP on your router. Choosing **No** at the HTTPS prompt selects local/SSH-only controls. The installer restarts only the dashboard to load the new configuration.
 3. At **Allow HTTPS from all private LAN subnets, including routed VLANs?**, press Enter for only the selected subnet or choose **Yes** for all private IPv4 networks. Keep the host address and prefix as displayed if they match the validator. Your router and firewall must already permit the connection. This option does not modify them.
 4. Retrieve the reusable code privately on the host with `sudo cat /etc/validatorwatch/reboot.code`. Reinstallation preserves this code. Never enter your sudo password in the dashboard.
 
