@@ -2,6 +2,7 @@
 import asyncio
 from collections import deque
 import hashlib
+from email.utils import parsedate_to_datetime
 import http.client
 import json
 import os
@@ -36,22 +37,55 @@ class Public:
     def __init__(self, stop, mode):
         self.stop, self.mode = stop, mode
         self.next_read = self.retry = 0
+        self.reason = ""
+        self.pauses = {}
+        self.schedule_times = deque(maxlen=3)
+        self.next_probe = 0
         self.network = None
         self.expected = None
+
+    def status(self):
+        now = time.monotonic()
+        if self.retry > now:
+            if not self.reason:
+                return "all public requests paused"
+            return f"all requests paused ({self.reason}, retry in {int(self.retry-now)+1}s)"
+        return " | ".join(f"{lane}: {reason}, retry in {int(until-now)+1}s"
+                          for lane, (until, reason) in self.pauses.items() if until > now)
+
+    def prefer_local(self, elapsed):
+        # Compare complete epochs only. A public schedule may cost more time
+        # than all local headers, particularly on a fast, lightly loaded host.
+        if len(self.schedule_times) == 3 and elapsed < sum(self.schedule_times)/3:
+            self.pauses["proposals"] = (time.monotonic()+300, "local headers faster")
+        self.schedule_times.clear()
+
+    def throttle(self, response):
+        # Respect provider-wide rate limits, including HTTP-date Retry-After.
+        value = response.getheader("Retry-After")
+        if response.status != 429 and not value:
+            return
+        delay = 300
+        if value:
+            try:
+                delay = int(value) if value.isdigit() else parsedate_to_datetime(value).timestamp()-time.time()
+            except (ValueError, TypeError, OverflowError, OSError):
+                pass
+        self.retry = time.monotonic()+max(1, min(delay, 10**12))
+        self.reason = f"HTTP {response.status}"
 
     def read(self, path, missing=False):
         if self.stop.wait(max(0, self.next_read-time.monotonic())):
             raise Unavailable("History stopped")
         self.next_read = time.monotonic()+2
-        with closing(http.client.HTTPSConnection("rpc-beacon.pulsechain.com", timeout=10)) as conn:
+        timeout = 25 if path.startswith("v1/validator/") else 12
+        with closing(http.client.HTTPSConnection("rpc-beacon.pulsechain.com", timeout=timeout)) as conn:
             conn.request("GET", "/eth/"+path, headers={"Accept": "application/json"})
             r = conn.getresponse()
             if missing and r.status == 404:
                 return None
             if r.status != 200:
-                retry = r.getheader("Retry-After", "")
-                if retry.isdigit() and len(retry) <= 9:
-                    self.retry = time.monotonic()+int(retry)
+                self.throttle(r)
                 raise Unavailable(f"Public Beacon HTTP {r.status}")
             limit = 8*1024*1024
             raw = r.read(limit+1)
@@ -72,7 +106,12 @@ class Public:
     def __call__(self, path, *, missing=False):
         if (not self.expected or not self.allowed.fullmatch(path) or time.monotonic() < self.retry
                 or (path.startswith("v1/validator/") and self.mode != "accelerated")):
-            raise Unavailable("Public history unavailable")
+            raise Unavailable(self.status() or "Public history unavailable")
+        lane = ("proposals" if path.startswith("v1/validator/") else
+                "committees" if path.endswith("/sync_committees") else "attestations")
+        until, reason = self.pauses.get(lane, (0, ""))
+        if until > time.monotonic():
+            raise Unavailable("Public " + lane + " deferred: " + reason)
         try:
             if self.network != self.expected:
                 g = self.read("v1/beacon/genesis")
@@ -85,9 +124,18 @@ class Public:
                 if not isinstance(data, dict if obj else list):
                     raise Unavailable("Invalid public history")
             return data
-        except READ_ERRORS:
-            self.retry = max(self.retry, time.monotonic()+300)
-            raise
+        except READ_ERRORS as exc:
+            # Never expose response bodies or raw exceptions in the UI.
+            reason = (str(exc) if isinstance(exc, Unavailable) else
+                      "request timed out" if isinstance(exc, TimeoutError) else
+                      "connection failed" if isinstance(exc, (OSError, http.client.HTTPException))
+                      else "invalid response")
+            if self.retry <= time.monotonic():
+                if self.network != self.expected:
+                    self.retry, self.reason = time.monotonic()+300, reason
+                else:
+                    self.pauses[lane] = (time.monotonic()+60, reason)
+            raise Unavailable(reason) from exc
 
 
 class HeaderPace:
@@ -314,6 +362,12 @@ class Scan:
         self.local_gaps = set()
         if public:
             public.expected = (info["root"], info["genesis"])
+            # Release waits inherited from the old shared timeout only.
+            for lane in ("sync", "vote"):
+                key = "retry_" + lane
+                if self.state.get(key, {}).get("reason", "").startswith("Public history unavailable at "):
+                    self.state.pop(key)
+                    self.save()
         if bool(public) != self.state.get("public_enabled", False):
             self.state["public_enabled"] = bool(public)
             for lane in ("sync", "vote"):
@@ -378,6 +432,13 @@ class Scan:
         key = "retry_" + lane
         previous = self.state.get(key, {})
         delay = min(6 * 3600, previous.get("delay", 900) * 2) if previous.get("target") == self.target else 1800
+        if self.public:
+            # Use shorter retries when the public service can fill a local gap.
+            group = "committees" if lane == "sync" else "attestations"
+            until = max(self.public.retry, self.public.pauses.get(group, (0,))[0])
+            if until > time.monotonic():
+                previous_delay = previous.get("delay", 30) if previous.get("target") == self.target else 30
+                delay = max(int(until-time.monotonic())+1, min(1800, previous_delay*2))
         self.state[key] = dict(until=now+delay, delay=delay, reason=reason,
                                target=self.target, period=self.info["end"] // self.period)
         self.save()
@@ -436,15 +497,23 @@ class Scan:
                 self.unavailable_duties = 0
             else:
                 self.unavailable_duties = min(self.unavailable_duties + 1, 3)
+        full_epoch = "slot_" + str(epoch) not in self.state
+        # After three slow schedules, measure a single local epoch before
+        # choosing the faster method. Never increase the local safety caps.
+        probe = (self.public and self.state.get("headers_only") and full_epoch
+                 and time.monotonic() >= self.public.next_probe and len(self.public.schedule_times) == 3
+                 and sum(self.public.schedule_times)/3 > self.size/8)
         if (assigned is None and self.public and self.public.mode == "accelerated"
-                and "slot_" + str(epoch) not in self.state):
+                and full_epoch and not probe):
             try:
+                started = time.monotonic()
                 rows = self.public(f"v1/validator/duties/proposer/{epoch}")
                 schedule = {int(r["slot"]): int(r["validator_index"]) for r in rows}
                 expected = set(range(max(1, epoch*self.size), (epoch+1)*self.size))
                 if len(rows) == len(expected) and schedule.keys() == expected and all(
                         v >= 0 for v in schedule.values()):
                     assigned = schedule
+                    self.public.schedule_times.append(time.monotonic()-started)
                     self.state.setdefault("sources", {})["proposal schedules"] = True
             except READ_ERRORS:
                 pass  # Keep the incremental local header reader available.
@@ -454,6 +523,9 @@ class Scan:
             # Resume even within a partially scanned epoch after a shutdown.
             key = "slot_" + str(epoch)
             slot = self.state.get(key, max(1, epoch*self.size))
+            started = time.monotonic()
+            if probe:
+                self.public.next_probe = started + 300
             # Commit the cursor with its events every eight headers. A crash
             # repeats at most eight reads and can never skip an unsaved block.
             try:
@@ -470,6 +542,8 @@ class Scan:
                     self.save(events)
                 raise
             self.state.pop(key, None)
+            if probe:
+                self.public.prefer_local(time.monotonic()-started)
             self.state["headers_only"] = True
             return events
         for slot, validator in assigned.items():
@@ -529,8 +603,9 @@ class Scan:
         result = dict(activation=self.stamp(self.info["start"]*self.size))
         if self.public or self.state.get("sources"):
             mode = self.public.mode if self.public else "off"
-            if self.public and self.public.retry > time.monotonic():
-                mode += " (temporarily paused)"
+            status = self.public.status() if self.public else ""
+            if status:
+                mode += " | " + status
             result["public_history"] = "Public Beacon " + mode
             if self.state.get("sources"):
                 result["public_history"] += " | Used for " + ", ".join(self.state["sources"])

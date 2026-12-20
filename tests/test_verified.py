@@ -311,3 +311,52 @@ def test_public_path_allowlist_and_wrong_chain():
             public(path)
     assert calls == ["v1/beacon/genesis"]
     assert public.retry > 0
+
+
+def test_public_proposal_timeout_isolated_and_retried(monkeypatch):
+    from threading import Event
+    clock = [100]
+    monkeypatch.setattr(v.time, "monotonic", lambda: clock[0])
+    public = v.Public(Event(), "accelerated")
+    public.network = public.expected = ("chain", 1000)
+    def read(path, missing=False):
+        if "proposer" in path:
+            raise TimeoutError("private details")
+        return {"validators": ["7", "8"]}
+    public.read = read
+    with pytest.raises(v.Unavailable, match="timed out"):
+        public("v1/validator/duties/proposer/3")
+    assert "proposals" in public.status() and "private" not in public.status()
+    assert public("v1/beacon/states/4/sync_committees")["validators"] == ["7", "8"]
+    clock[0] += 61
+    assert not public.status()
+
+
+def test_public_throttle_is_shared(monkeypatch):
+    from threading import Event
+    from types import SimpleNamespace
+    monkeypatch.setattr(v.time, "monotonic", lambda: 100)
+    monkeypatch.setattr(v.time, "time", lambda: 0)
+    public = v.Public(Event(), "accelerated")
+    public.expected = ("chain", 1000)
+    for value, delay in [("720", 720), ("Thu, 01 Jan 1970 00:02:00 GMT", 120), (None, 300)]:
+        public.throttle(SimpleNamespace(status=429, getheader=lambda name: value))
+        assert public.retry == 100+delay
+        with pytest.raises(v.Unavailable, match="HTTP 429"):
+            public("v1/beacon/states/4/sync_committees")
+
+
+def test_slow_schedules_use_faster_headers_without_pausing_committees():
+    from threading import Event
+    public = v.Public(Event(), "accelerated")
+    public.schedule_times.extend([12, 11, 10])
+    def local(path, **opts):
+        return None if "proposer" in path else block(int(path.split("/")[-1]))
+    scan = v.Scan(sqlite3.connect(":memory:"), local, dict(info(), root="chain"), public)
+    scan.state["headers_only"] = True
+    assert len(scan.proposals(3)) == 2
+    assert "local headers faster" in public.status()
+    assert set(public.pauses) == {"proposals"} and public.retry == 0
+    public.pauses["committees"] = (v.time.monotonic()+60, "request timed out")
+    scan.defer("sync", "request timed out", 100)
+    assert 160 <= scan.cooldowns(101)["sync"]["until"] <= 161

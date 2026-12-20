@@ -256,7 +256,7 @@ If you previously chose limited public access (`fallback`), Enter preserves that
 
 The [PulseChain Beacon API](https://rpc-beacon.pulsechain.com/eth/v1/validator/duties/proposer/350000) sees your IP and requested slots and epochs. Those dates may reveal approximate activation time. Matching stays on your host. ValidatorWatch sends no validator keys, indices or logs. You trust the provider for historical coverage, committee data and attestation records. It has no role in signing or live duties.
 
-A complete schedule can replace 32 individual header reads with one request plus local confirmation of matching slots. A missing assignment in a public schedule can affect totals. Incomplete schedules or outages fall back to local header scanning. A long history can still require hundreds of thousands of requests, spaced at least two seconds apart. Expand **Log and Beacon scans** to see which public data has been used. Disabling public access preserves previously saved history and progress.
+A complete schedule can replace 32 individual header reads with one request plus local confirmation of matching slots. A missing assignment in a public schedule can affect totals. Incomplete schedules or outages fall back to local header scanning. A long history can still require hundreds of thousands of requests, spaced at least two seconds apart. Expand **Log and Beacon scans** to see which public data has been used, why a request paused and when it can retry. Slow proposal schedules can switch to faster local header reads for five minutes. Committee and attestation lookups continue independently unless the whole service is unavailable or rate limited. Disabling public access preserves previously saved history and progress.
 
 
 ## Install host updates
