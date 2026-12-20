@@ -86,6 +86,8 @@
           <p class="figure" :class="levelClass(countLevel())" x-text="hidden ? 'Hidden' : fleet().count == null ? '—' : fleet().count + (fleet().expected && fleet().expected !== fleet().count ? '/' + fleet().expected : '')"></p>
           <p class="hint" x-show="!hidden" x-text="!data && loading ? 'Reading validator logs…' : fleet().count == null ? 'No recent schedule' : fleet().expected && fleet().expected !== fleet().count ? 'Scheduled / ' + fleet().basis : 'Latest Prysm schedule'"></p>
           <p class="hint" x-show="fleet().accounts?.total" x-text="accountLine()"></p>
+          <p class="hint" x-show="!hidden && verified().activation" title="First epoch when any current key was eligible for duties" x-text="'Earliest activation · ' + chainDate(verified().activation)"></p>
+          <p class="hint" x-show="!hidden && verified().first_inclusion" x-text="'First attestation included · ' + chainDate(verified().first_inclusion)"></p>
         </article>
         <article class="card" :data-level="host().maintenance?.reboot ? 'notice' : host().maintenance?.updates ? 'warn' : 'unknown'">
           <p class="label" x-text="(host().os?.name || 'System') + ' updates'"></p>
@@ -187,7 +189,16 @@
               </p>
             </div>
           </template>
-          <p class="hint">Observed duties only. Missing logs or monitoring gaps can lower these totals.</p>
+          <div class="scan-progress" x-show="data?.containers?.verified">
+            <p class="hint" x-show="verified().status" x-text="verified().status ? 'Beacon history · ' + verified().status : ''"></p>
+            <template x-for="kind in ['blocks','sync','vote']" :key="kind">
+              <div x-show="verified().progress?.[kind] && (kind !== 'vote' || verified().progress?.vote?.state !== 'complete')">
+                <p class="hint" x-text="beaconLine(kind)"></p>
+                <progress x-show="kind !== 'vote' && verified().progress?.[kind]?.state !== 'complete'" max="100" :value="verified().progress?.[kind]?.percent || 0" :aria-label="kind + ' history checked'"></progress>
+              </div>
+            </template>
+          </div>
+          <p class="hint">Local observations and finalized counts can overlap. Beacon totals cover only the history checked for current keys.</p>
           <div class="cards">
             <article class="card" :data-level="client.prysm?.attestation?.level || 'unknown'">
               <p class="label">Missed attestations · 24h</p>
@@ -214,6 +225,8 @@
               <p class="figure" x-text="client.activity ? (client.activity.month?.submitted || 0) + ' submitted' : '—'"></p>
               <p class="hint" x-show="client.activity" x-text="(client.activity?.month?.chosen || 0) + ' scheduled · ' + (client.activity?.month?.failed || 0) + ' failed'"></p>
               <p class="hint" x-show="client.activity?.year" x-text="'365 days · ' + (client.activity?.year?.submitted || 0) + ' submitted · ' + (client.activity?.year?.chosen || 0) + ' scheduled · ' + (client.activity?.year?.failed || 0) + ' failed'"></p>
+              <p class="hint" x-show="verified().blocks" x-text="confirmed('blocks')"></p>
+              <p class="hint" x-show="verified().blocks?.miss" x-text="'Missed proposals in checked history · ' + (verified().blocks?.miss?.[2] ?? '—')"></p>
               <p class="hint" x-show="!hidden && client.activity?.oldest_block" x-text="client.activity?.oldest_block ? 'Earliest recorded submission · ' + new Date(client.activity.oldest_block * 1000).toLocaleDateString() : ''"></p>
               <p class="hint" x-text="'Last selection · ' + since(client.activity?.last?.chosen)"></p>
               <p class="hint" x-text="'Last submission · ' + since(client.activity?.last?.submitted)"></p>
@@ -231,12 +244,22 @@
               <p class="hint" x-text="'Last observed selection · ' + since(client.activity?.last?.committee)"></p>
               <p class="hint" x-text="client.activity?.sync == null ? 'Live membership unavailable' : client.activity.sync + ' active now'"></p>
               <p class="hint" x-show="client.activity?.year" x-text="'365 days · ' + (client.activity?.year?.committee || 0) + ' memberships observed'"></p>
+              <p class="hint" x-show="verified().sync" x-text="confirmed('sync')"></p>
             </article>
           </div>
           <div class="verified" x-show="!hidden">
             <h3>Upcoming PulseChain duties</h3>
             <p class="hint" x-text="client.outlook?.network ? client.outlook.network + ' · Estimates assume equal stake. Assignments can change.' : 'Odds unavailable · waiting for a complete PulseChain schedule.'"></p>
             <div class="cards">
+              <article class="card">
+                <p class="label">Attestations</p>
+                <p class="figure" x-text="client.outlook?.attest?.count ?? '—'"></p>
+                <p class="hint" x-text="client.outlook?.attest?.count ? 'Scheduled in epoch ' + client.outlook.attest.epoch : 'Waiting for the current schedule'"></p>
+                <div class="reading"><span>Next slot</span><strong x-text="nextVote(client)?.slot ?? '—'"></strong></div>
+                <div class="reading"><span>Attesters in slot</span><strong x-text="nextVote(client)?.count ?? '—'"></strong></div>
+                <p class="hint" x-text="'Last submission · ' + attestationAge(client.prysm?.last_attestation)"></p>
+                <p class="hint" :class="{'level-ok': nextVote(client)}" x-text="voteTime(client)"></p>
+              </article>
               <template x-for="kind in ['blocks', 'sync']" :key="kind">
                 <article class="card">
                   <p class="label" x-text="kind === 'blocks' ? 'Block proposal' : 'Sync committee'"></p>
@@ -255,44 +278,6 @@
         </div>
       </template>
 
-      <template x-if="data?.containers?.verified">
-        <div class="verified">
-          <h3>Finalized Beacon history</h3>
-          <p class="hint" x-show="verified().status" x-text="verified().status"></p>
-          <template x-if="!verified().status">
-            <div>
-              <p class="hint">Current validator keys · counts cover only the dates checked. Local submissions are shown separately above.</p>
-              <div class="cards">
-                <template x-for="item in [['blocks','Canonical blocks','block'],['sync','Sync memberships','committee']]" :key="item[0]">
-                  <article class="card">
-                    <p class="label" x-text="item[1]"></p>
-                    <p class="figure" x-text="verified()[item[0]]?.[item[2]]?.[2] ?? '—'"></p>
-                    <p class="hint" x-show="verified()[item[0]]" x-text="'30 days · ' + (verified()[item[0]]?.[item[2]]?.[0] ?? '—') + '   /   365 days · ' + (verified()[item[0]]?.[item[2]]?.[1] ?? '—')"></p>
-                    <p class="hint" x-show="item[0] === 'blocks'" x-text="'Missed proposals · ' + (verified().blocks?.miss?.[2] ?? 'Unavailable')"></p>
-                    <div class="scan-progress" x-show="verified().progress?.[item[0]]">
-                      <progress max="100" :value="verified().progress?.[item[0]]?.percent ?? 0"
-                                :aria-label="item[1] + ' history checked'"></progress>
-                      <p class="hint" x-text="verified().progress?.[item[0]]?.label"></p>
-                    </div>
-                    <p class="hint" x-text="coverage(verified()[item[0]])"></p>
-                    <p class="hint level-warn" x-text="verified().errors?.[item[0]] || ''"></p>
-                  </article>
-                </template>
-                <article class="card">
-                  <p class="label">Earliest activation</p>
-                  <p x-text="hidden ? 'Hidden' : chainDate(verified().activation)"></p>
-                  <p class="label">First attestation included</p>
-                  <p x-text="hidden ? 'Hidden' : verified().first_inclusion ? chainDate(verified().first_inclusion) : 'Not yet verified'"></p>
-                  <p class="hint" x-show="!hidden && !verified().first_inclusion && verified().vote_through" x-text="'Checked through ' + chainDate(verified().vote_through)"></p>
-                  <p class="hint" x-show="verified().progress?.vote?.state !== 'complete' && !verified().errors?.vote"
-                     x-text="verified().progress?.vote?.label"></p>
-                  <p class="hint level-warn" x-text="verified().errors?.vote || ''"></p>
-                </article>
-              </div>
-            </div>
-          </template>
-        </div>
-      </template>
       </div>
       <div class="panel-group" :style="{order: panelOrder.indexOf('fees')}">
         <div class="panel-heading">

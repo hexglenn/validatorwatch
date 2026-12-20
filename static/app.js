@@ -69,6 +69,44 @@ function dashboard() {
       return mins < 1 ? "Just now" : mins < 60 ? mins + "m ago" :
         mins < 1440 ? Math.floor(mins/60) + "h " + mins%60 + "m ago" : Math.floor(mins/1440) + "d ago";
     },
+    hostSeconds() {
+      const server = Date.parse(this.data?.generated_at);
+      return Math.floor((Number.isFinite(server) ? server + this.tick - this.updatedAt : this.tick) / 1000);
+    },
+    nextVote(client) {
+      const now = this.hostSeconds();
+      return client.outlook?.attest?.slots?.find(s => s.at > now);
+    },
+    voteTime(client) {
+      const vote = this.nextVote(client);
+      if (!vote) return "Waiting for the next published slot";
+      const left = vote.at - this.hostSeconds();
+      return "Slot " + vote.slot + " · " + new Date(vote.at*1000).toISOString().slice(11,19) +
+        " UTC · in " + Math.floor(left/60) + "m " + left%60 + "s";
+    },
+    beaconLine(kind) {
+      const v = this.verified(), p = v.progress?.[kind], section = v[kind];
+      if (!p) return "";
+      const parts = [{blocks:"Beacon blocks", sync:"Beacon committees", vote:"First inclusion"}[kind]];
+      if (section) parts.push(this.coverage(section));
+      if (!this.hidden && p.done != null && p.total > 0 && p.state !== "complete")
+        parts.push(p.done.toLocaleString() + (kind === "blocks" ? " epochs checked" : " periods checked"));
+      if (section?.gaps) parts.push("Older results included · gaps remain");
+      if (kind === "vote" && !this.hidden && v.vote_through) parts.push("Checked through " + this.chainDate(v.vote_through));
+      if (v.errors?.[kind]) parts.push(v.errors[kind]);
+      else parts.push(p.label);
+      if (v.retry_at && p.state !== "complete") {
+        const left = v.retry_at - this.hostSeconds();
+        parts.push(left > 0 ? "Next check in " + left + "s" : "Checking Beacon…");
+      } else if (p.state === "retry") parts.push("Retry next batch");
+      return parts.join(" · ");
+    },
+    confirmed(kind) {
+      const row = this.verified()[kind];
+      if (!row) return "";
+      const [month, year, all] = row[kind === "blocks" ? "block" : "committee"];
+      return "Finalized · " + month + " in 30 days · " + year + " in 365 days · " + all + " total checked";
+    },
     verified() { return this.data?.containers?.verified || {}; },
     chainDate(stamp) {
       return stamp ? new Date(stamp * 1000).toISOString().slice(0, 16).replace("T", " ") + " UTC" : "—";

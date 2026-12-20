@@ -146,6 +146,11 @@ def sections(data, private):
         outlook = card.get("outlook")
         if not private and outlook:
             rows = [(outlook.get("network", "Odds unavailable"), ""), ("Equal-stake estimates before the draw", "")]
+            vote = outlook.get("attest", {})
+            future = next((s for s in vote.get("slots", []) if s["at"] > time.time()), None)
+            if future:
+                when = time.strftime("%H:%M:%S UTC", time.gmtime(future["at"]))
+                rows.append((f"Attestations  Slot {future['slot']} at {when}  ({future['count']} due)", "ok"))
             for kind, name, key in (("blocks", "Block proposal", "chosen"), ("sync", "Sync committee", "committee")):
                 duty = outlook[kind]
                 rows.append((name + "  Avg interval " + duty.get("average", "-"), "bold"))
@@ -171,6 +176,8 @@ def sections(data, private):
                     rows.append((f"{label}  {month} in 30d  {year} in 365d  {total} checked total", "bold"))
                     rows.append((f"{window['days']:.1f} days checked" if private else
                                  date(window["start"]) + " to " + date(window["end"]), ""))
+                    if window.get("gaps"):
+                        rows.append(("Includes older results with gaps", "warn"))
                     if kind == "blocks":
                         rows.append(("Missed proposals: " + str(window.get("miss", [None,None,"Unavailable"])[2]), ""))
                 else:
@@ -182,8 +189,9 @@ def sections(data, private):
             if vote and vote["state"] != "complete":
                 rows.append(("First inclusion: " + vote["label"], "accent"))
             if not private:
-                rows.extend([("Activation " + date(verified.get("activation")), ""),
-                             ("First inclusion " + date(verified.get("first_inclusion")), "")])
+                for key, name in (("activation", "Earliest activation"), ("first_inclusion", "First inclusion")):
+                    if verified.get(key):
+                        rows.append((name + " " + date(verified[key]), ""))
             rows.extend((kind + " " + note, "warn") for kind,note in verified.get("errors", {}).items())
         yield "Finalized Beacon history", rows
     if not private:

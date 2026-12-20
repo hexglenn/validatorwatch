@@ -223,7 +223,11 @@ See [collection and retention details](docs/TECHNICAL.md#local-observations).
 
 ## Finalized Beacon history
 
-**Upcoming PulseChain duties** shows the average interval, the chance of at least one selection in 24 hours and 7 days, and the next published assignment in UTC. These are baseline odds before the draw. An assignment takes priority and can change if the chain reorganizes. A long gap does not increase the odds.
+**Scheduled attesters** shows the earliest activation of your current keys and the first verified inclusion when available. Activation is when a key became eligible for duties. It can predate this computer or installation. Hide info removes both dates.
+
+**Duty history** pairs local observations with finalized results in each card. Never add the two counts together. The status lines beneath the log scan show each checked range, any gaps, and when the next batch is due. A retry can mean the node lacks older data even while the live chain is synced.
+
+**Upcoming PulseChain duties** shows the next scheduled attestation slot and number of local keys due, using current and next epoch committees when available. For proposals and sync committees it shows the average interval, the chance of at least one selection in 24 hours and 7 days, and the next published assignment in UTC. These are baseline odds before the draw. An assignment takes priority and can change if the chain reorganizes. A long gap does not increase the odds.
 
 For one configured validator client, a separate loopback reader checks the synced Beacon node about once a minute. It reads the PulseChain slot duration, epoch length, sync period and committee size from the node. It counts unique attesters across a complete epoch and uses active local keys or a matching current Prysm schedule. Each draw assumes equal effective stake and independent selections. The calculation counts actual slot or committee boundaries in each window. Unequal stake and changing membership affect accuracy. The next sync period and current and next proposer epochs are checked when the client supports them. Missing assignments do not rule out selection. Hide info removes the forecast.
 
