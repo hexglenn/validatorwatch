@@ -182,6 +182,9 @@
           <p class="hint" x-show="clients().length > 1" x-text="client.title"></p>
           <details class="scan-details" x-show="client.log_scan || data?.containers?.verified">
             <summary>Log and Beacon scans</summary>
+            <p class="hint"><strong>Validator logs</strong> recover local proposals and the earliest recorded attestation from retained Docker logs. After the first scan, startup checks new entries.</p>
+            <p class="hint"><strong>Beacon history</strong> checks which blocks made it onto the finalized chain, which sync committees included your validators and when their first vote was included. It can reach further back than the logs.</p>
+            <p class="hint">The scanner saves progress and pauses between batches. A retry or gap means some history is still unverified. Live attesting continues independently.</p>
             <template x-if="client.log_scan">
               <div class="scan-progress">
                 <progress x-show="['scanning', 'saving'].includes(client.log_scan.state)" aria-label="Reading validator logs"></progress>

@@ -117,7 +117,7 @@ async def _snapshot() -> dict:
     for card in containers["containers"]:
         if card.get("role") == "validator":
             card["outlook"] = outlook.display(outlook.latest, card.get("prysm") or {},
-                                               int(datetime.now(timezone.utc).timestamp()))
+                                               int(datetime.now(timezone.utc).timestamp()), outlook.last_population)
         scan = backfill.latest.get(card.get("id"))
         if scan:
             card["log_scan"] = scan.copy()

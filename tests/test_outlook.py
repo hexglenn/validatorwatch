@@ -72,3 +72,18 @@ def test_live_pulse_duties(monkeypatch):
 def test_duplicate_member():
     with pytest.raises(ValueError):
         o.population([dict(slot=0, index=0, validators=[1,1])], 0, 1)
+
+
+def test_rollover_and_short_outage_keep_estimates_only():
+    now = 11*320 + 1000
+    data = dict(epoch=10, size=32, genesis=1000, seconds=10, period=81920, seats=512,
+                total=46907, active=25, checked=now-12, proposals=[360], committee=now+99)
+    old = o.population_snapshot(data)
+    for sample in (data, None, dict(data, epoch=11, total=None)):
+        result = o.display(sample, {}, now, old)
+        assert result["blocks"]["average"] == "5.2 hours"
+        assert result["sync"]["average"] == "4.0 days"
+        assert "refreshing" in result["network"]
+    assert "next" not in o.display(None, {}, now, old)["blocks"]
+    assert o.display(None, {}, now+150, old) is None
+    assert o.display(None, {"epoch":11,"count":24}, now, old) is None

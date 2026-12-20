@@ -8,6 +8,7 @@ import time
 from app.collectors import prysm, verified
 
 latest = None
+last_population = None
 DAY = 86400
 
 
@@ -148,22 +149,45 @@ def collect(api, cache):
     return result
 
 
-def display(data, metrics, now):
+def population_snapshot(data):
+    """Keep only the numbers needed for odds. Never carry an assignment forward."""
+    if data and data.get("total") and data.get("active"):
+        return {k: data[k] for k in ("checked", "genesis", "seconds", "size", "epoch",
+                                     "period", "seats", "active", "total")}
+
+
+def display(data, metrics, now, previous=None):
     """Recalculate windows at display time and discard stale or past assignments."""
-    if not data:
+    source = data or previous
+    if not source:
         return None
-    genesis, seconds = data["genesis"], data["seconds"]
+    genesis, seconds = source["genesis"], source["seconds"]
     slot = (now - genesis) // seconds
-    if slot // data["size"] not in (data["epoch"], data["epoch"] + 1) or now - data["checked"] > 150:
+    epoch = slot // source["size"]
+    if epoch not in (source["epoch"], source["epoch"] + 1) or now - source["checked"] > 150:
         return None
     result = {"blocks": {}, "sync": {}}
-    count = data.get("active") or (metrics.get("count") if metrics.get("epoch") == data["epoch"] else None)
-    total = data.get("total")
-    if slot // data["size"] == data["epoch"] and count and total and 0 < count <= total:
+    count = source.get("active") or (metrics.get("count") if metrics.get("epoch") == epoch else None)
+    total = source.get("total")
+    refreshing = not data or epoch != source["epoch"]
+    # A failed roster/committee request should not blank both estimated intervals.
+    # Never mix populations, extend the age limit, or mask a changed key count.
+    if (not count or not total) and previous and previous["genesis"] == genesis and (
+            epoch in (previous["epoch"], previous["epoch"]+1) and now-previous["checked"] <= 150
+            and count in (None, previous["active"])):
+        count, total = previous["active"], previous["total"]
+        refreshing = True
+    if refreshing and metrics.get("epoch") == epoch and metrics.get("count") not in (None, count):
+        count = None
+    if count and total and 0 < count <= total:
         share = count / total
         result["blocks"] = estimate(share, seconds, 1, now, genesis)
-        result["sync"] = estimate(share, data["period"], data["seats"], now, genesis)
+        result["sync"] = estimate(share, source["period"], source["seats"], now, genesis)
         result["network"] = f"{count:,} of {total:,} active validators"
+        if refreshing:
+            result["network"] += " · last reading while refreshing"
+    if not data:
+        return result if result.get("network") else None
     votes = data.get("votes", [])
     if votes:
         counts = Counter(votes)
@@ -183,7 +207,8 @@ def display(data, metrics, now):
 
 
 async def monitor(settings):
-    global latest
+    global latest, last_population
+    latest = last_population = None
     if not settings.container_validator or "," in settings.container_validator:
         return
     stop = threading.Event()
@@ -194,6 +219,11 @@ async def monitor(settings):
                 api = verified.Local(settings.beacon_api, stop)
                 data = await asyncio.to_thread(collect, api, cache)
                 latest = dict(data, checked=int(time.time())) if data else None
+                population = population_snapshot(latest)
+                if population:
+                    last_population = population
+                elif latest and latest.get("active") and last_population and latest["active"] != last_population["active"]:
+                    last_population = None
             except Exception:
                 latest = None
                 cache.clear()
