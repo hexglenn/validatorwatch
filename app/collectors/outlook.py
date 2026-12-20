@@ -1,5 +1,6 @@
 """Local PulseChain duty probabilities and provisional assignments, never history."""
 import asyncio
+from collections import Counter
 import math
 import threading
 import time
@@ -38,7 +39,7 @@ def estimate(share, interval, draws, now, genesis):
 def population(rows, epoch, size):
     # Every active validator has one attestation duty per epoch. Reject partial
     # responses instead of inflating the probability with a small denominator.
-    slots, members = {}, set()
+    slots, members = {}, {}
     for row in rows:
         slot, group = int(row["slot"]), int(row["index"])
         groups = slots.setdefault(slot, set())
@@ -49,7 +50,7 @@ def population(rows, epoch, size):
             index = int(value)
             if index in members:
                 raise ValueError("duplicate attester")
-            members.add(index)
+            members[index] = slot
     if set(slots) != set(range(epoch*size, (epoch+1)*size)):
         raise ValueError("missing slots")
     expected = set(range(len(slots[epoch*size])))
@@ -111,9 +112,21 @@ def collect(api, cache):
         ids = set()
     if not ids:
         return result
-    if result.get("total") and not ids <= cache["members"]:
+    if result.get("total") and not ids <= cache["members"].keys():
         return None
     result["active"] = len(ids)
+    # Reuse the epoch committee map. Only the aggregate count per slot leaves
+    # the collector. Keep the next epoch ready across the schedule change.
+    if result.get("total"):
+        result["votes"] = [cache["members"][i] for i in ids]
+        try:
+            if cache.get("next_epoch") != epoch + 1:
+                rows = api(f"v1/beacon/states/head/committees?epoch={epoch+1}", live=True)
+                cache["next_members"] = population(rows, epoch+1, size)
+                cache["next_epoch"] = epoch + 1
+            result["votes"].extend(cache["next_members"][i] for i in ids if i in cache["next_members"])
+        except Exception:
+            pass
     # Current and next proposer schedules may change on a reorg.
     def live(path, **kw):
         return api(path, live=True, **kw)
@@ -151,6 +164,14 @@ def display(data, metrics, now):
         result["blocks"] = estimate(share, seconds, 1, now, genesis)
         result["sync"] = estimate(share, data["period"], data["seats"], now, genesis)
         result["network"] = f"{count:,} of {total:,} active validators"
+    votes = data.get("votes", [])
+    if votes:
+        counts = Counter(votes)
+        current = [s for s in votes if s // data["size"] == slot // data["size"]]
+        result["attest"] = dict(epoch=slot // data["size"], count=len(current) or None,
+                                seconds=seconds * data["size"],
+                                slots=[dict(slot=s, at=genesis+s*seconds, count=counts[s])
+                                       for s in sorted(set(votes)) if s > slot])
     future = [s for s in data["proposals"] + metrics.get("proposal_slots", []) if s > slot]
     if future:
         first = min(future)

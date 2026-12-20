@@ -37,6 +37,8 @@ def test_live_pulse_duties(monkeypatch):
             return [dict(index=7, validator=dict(pubkey="local"), status="active_ongoing")]
         if path.endswith("sync_committees?epoch=256"):
             return dict(validators=[5, 7, 2, 1])
+        if path.endswith("committees?epoch=11"):
+            return [dict(row, slot=row["slot"]+32) for row in groups]
         if path.endswith("committees?epoch=10"):
             return groups
         if "proposer" in path and kw["live"]:
@@ -47,6 +49,8 @@ def test_live_pulse_duties(monkeypatch):
     cache = {}
     data = dict(o.collect(api, cache), checked=now)
     value = o.display(data, {}, now)
+    assert value["attest"]["slots"][0] == dict(slot=327, at=genesis+3270, count=1)
+    assert o.display(data, {}, genesis+3270)["attest"]["slots"] == [dict(slot=359, at=genesis+3590, count=1)]
     assert value["network"] == "1 of 64 active validators"
     assert value["blocks"]["next"].startswith("Slot 322 ")
     assert value["sync"]["next"].endswith("UTC")
@@ -54,7 +58,7 @@ def test_live_pulse_duties(monkeypatch):
     assert o.display(data, {}, now+10)["blocks"]["next"].startswith("Slot 355 ")
     assert o.display(data, {}, now+151) is None
     o.collect(api, cache)
-    assert sum("/committees?" in path for path in calls) == 1
+    assert sum("/committees?" in path for path in calls) == 2
     snapshot = dict(host={}, network={}, chain={}, containers=dict(containers=[dict(outlook=value)]))
     assert "outlook" not in redacted(snapshot)["containers"]["containers"][0]
     groups.pop()
