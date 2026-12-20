@@ -65,6 +65,49 @@ else
   git clone "${REPO_URL}" "${TARGET}"
 fi
 
+# Ask before the build and before any optional add-ons. Reinstalls keep
+# existing controls unless the operator explicitly chooses to configure them.
+choose_mode() {
+  local reply choices="1 or 2" installed=no
+  mode=1
+  [[ -t 0 ]] || return 0
+  if [[ -e /etc/systemd/system/validatorwatch-reboot.socket || -S /run/validatorwatch-reboot.sock ||
+        -e /etc/systemd/system/validatorwatch-updates.service ]]; then
+    installed=yes
+    choices="1, 2 or 3"
+  fi
+  echo
+  echo "Choose a ValidatorWatch installation"
+  if [[ $installed == yes ]]; then
+    echo "  1) Update monitoring and keep current host controls and LAN settings (default)"
+    echo "  2) Update or reconfigure host controls and LAN access (sudo)"
+    echo "  3) Remove host controls and LAN HTTPS, keep monitoring (sudo)"
+  else
+    echo "  1) Standard monitoring (default) - dashboard and terminal, no sudo prompt"
+    echo "  2) Monitoring + host controls - Start, Install updates and Restart host (sudo)"
+  fi
+  echo
+  echo "Monitoring uses Docker access. Never expose the dashboard to the internet."
+  echo "2 sets geth, beacon and validator to restart=always. Only choose it if"
+  echo "these validator keys cannot sign on another machine."
+  while read -r -p "Choose $choices [1] " reply; do
+    case "$reply" in
+      ""|1) return 0 ;;
+      2) mode=2; return 0 ;;
+      3) if [[ $installed == yes ]]; then
+           echo "Remove the host helper, confirmation code and HTTPS certificate?"
+           echo "HTTP monitoring, history and Docker restart policies stay unchanged."
+           read -r -p "Confirm removal [y/N] " reply || return 0
+           case "$reply" in y|Y|yes|YES|Yes) mode=3 ;; esac
+           return 0
+         fi ;;
+    esac
+    echo "Enter $choices, or press Enter to keep the default."
+  done
+  return 0
+}
+choose_mode
+
 env_file="${TARGET}/.env"
 if [[ -f "${env_file}" ]]; then
   # Preserve custom endpoints, comments and unrelated settings. Never source .env.
@@ -117,6 +160,50 @@ lan_ip="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
 
 echo
 echo "ValidatorWatch is running."
+# Only an explicit interactive choice of 2 can enter this path.
+offer_controls() {
+  local reply address
+  local -a addresses=() options=(--always)
+  echo "Host controls use the same private confirmation code for all actions."
+  if [[ "$port" != 8091 ]] && command -v openssl >/dev/null && command -v ip >/dev/null; then
+    mapfile -t addresses < <(python3 -I ops/setup_lan.py --list)
+  fi
+  if (( ${#addresses[@]} )); then
+    echo "Leave HTTPS off to use controls locally or over SSH. This does not change HTTP monitoring."
+    printf 'Available private addresses: %s\n' "${addresses[@]}"
+    read -r -p "Enable LAN HTTPS controls on 8091? [y/N, No disables existing LAN HTTPS] " reply || return 0
+    case "$reply" in
+      y|Y|yes|YES|Yes)
+        read -r -p "Host address including prefix [${addresses[0]}]: " address || return 0
+        options+=(--lan "${address:-${addresses[0]}}")
+        echo "Default access is this host's subnet only. Other private networks need routing and firewall access."
+        read -r -p "Allow HTTPS from all private LAN subnets, including routed VLANs? [y/N] " reply || return 0
+        case "$reply" in
+          y|Y|yes|YES|Yes) options+=(private) ;;
+          *) options+=(subnet) ;;
+        esac
+        ;;
+      *) options+=(--local) ;;
+    esac
+  else
+    echo "LAN setup unavailable. Check openssl, ip, a private IPv4 address and HTTP port (8091 is reserved for HTTPS)."
+    echo "Keeping any existing LAN configuration."
+  fi
+  echo "Authorizing host controls. Enter your sudo password in this terminal if prompted."
+  sudo bash ops/enable-reboot.sh "${options[@]}" || return 1
+  # Reload only the monitoring container to pick up the TLS configuration.
+  docker compose restart validatorwatch || return 1
+}
+if [[ "$mode" == 2 ]]; then
+  offer_controls || echo "Host setup incomplete. Monitoring is running. Check the messages above and verify Docker restart policies." >&2
+elif [[ "$mode" == 3 ]]; then
+  sudo bash ops/remove-controls.sh || die "Removal incomplete. Check the messages above."
+  docker compose restart validatorwatch || die "Restart ValidatorWatch to close the HTTPS listener."
+  echo "Host controls and LAN HTTPS removed. HTTP monitoring remains available."
+else
+  echo "Monitoring installed. Host controls and LAN settings left unchanged."
+fi
+
 # ~/validatorwatch is the checkout directory. Link to the tracked client so
 # every checkout update also updates the command, without installing as root.
 offer_terminal() {
@@ -244,42 +331,3 @@ offer_mev() {
   )
 }
 offer_mev || echo "MEV check or setup failed. Check ss, curl, Docker and ~/mev-boost." >&2
-
-# Never request sudo for an unattended update or a declined prompt. Ask again
-# on every interactive run so new Docker IDs can be registered deliberately.
-offer_controls() {
-  local reply address
-  local -a addresses=() options=(--always)
-  [[ -t 0 ]] || return 0
-  echo "Host controls register the current containers and set geth, beacon and validator to restart=always."
-  echo "These clients can start on Docker restart or boot. Verify no other machine is signing these keys."
-  read -r -p "Install/update Start and Restart controls with sudo? [y/N] " reply || return 0
-  case "$reply" in y|Y|yes|YES|Yes) ;; *) echo "Keeping existing settings."; return 0 ;; esac
-  if [[ "$port" != 8091 ]] && command -v openssl >/dev/null && command -v ip >/dev/null; then
-    mapfile -t addresses < <(python3 -I ops/setup_lan.py --list)
-  fi
-  if (( ${#addresses[@]} )); then
-    printf 'Available private addresses: %s\n' "${addresses[@]}"
-    read -r -p "Enable direct LAN HTTPS on port 8091? [y/N, No selects local/SSH only] " reply || return 0
-    case "$reply" in
-      y|Y|yes|YES|Yes)
-        read -r -p "Host address including prefix [${addresses[0]}]: " address || return 0
-        options+=(--lan "${address:-${addresses[0]}}")
-        echo "Default access is this host's subnet only. Other private networks need routing and firewall access."
-        read -r -p "Allow HTTPS from all private LAN subnets, including routed VLANs? [y/N] " reply || return 0
-        case "$reply" in
-          y|Y|yes|YES|Yes) options+=(private) ;;
-          *) options+=(subnet) ;;
-        esac
-        ;;
-      *) options+=(--local) ;;
-    esac
-  else
-    echo "LAN setup unavailable. Check openssl, ip, a private IPv4 address and HTTP port (8091 is reserved for HTTPS)."
-    echo "Keeping any existing LAN configuration."
-  fi
-  sudo bash ops/enable-reboot.sh "${options[@]}" || return 1
-  # Reload only the monitoring container to pick up the TLS configuration.
-  docker compose restart validatorwatch || return 1
-}
-offer_controls || echo "Host setup incomplete. Check the messages above and verify Docker restart policies." >&2

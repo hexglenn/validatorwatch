@@ -58,3 +58,78 @@ offer_terminal </dev/null
     fixture = tmp_path / "check.sh"
     fixture.write_bytes((function + test).encode())
     subprocess.run([bash, "--noprofile", "--norc", "check.sh"], cwd=tmp_path, check=True)
+
+
+def test_install_modes(tmp_path):
+    """Simulate mode selection and dispatch without changing any system files."""
+    bash = shutil.which("bash") if os.name != "nt" else r"C:\Program Files\Git\bin\bash.exe"
+    if not bash or not Path(bash).exists():
+        pytest.skip("Bash unavailable")
+    script = Path("install.sh").read_text(encoding="utf8")
+    for filename in ("install.sh", "ops/remove-controls.sh"):
+        subprocess.run([bash, "-n", filename], check=True)
+    menu = script[script.index("choose_mode() {"):script.index("\nchoose_mode\n")]
+    menu = menu.replace("[[ -t 0 ]]", '[[ $interactive == yes ]]')
+    menu = menu[:menu.index("  if [[ -e /etc")] + '  if [[ $existing == yes ]]; then' + menu[menu.index("\n    installed=yes"):]
+    actions = script[script.index("offer_controls() {"):script.index("# ~/validatorwatch is")]
+    fixture = r"""
+set -euo pipefail
+port=8090
+interactive=yes
+existing=no
+calls=""
+sudo() { calls+="sudo $*|"; }
+docker() { calls+="docker $*|"; }
+ip() { :; }
+openssl() { :; }
+python3() { echo 192.168.1.9/24; }
+die() { exit 1; }
+""" + menu + "\nrun_install() {\nchoose_mode\n" + actions + r"""
+}
+run_install <<< ""
+[[ $mode == 1 && -z $calls ]]
+run_install <<< $'3\n1'
+[[ $mode == 1 && -z $calls ]]
+run_install <<< $'2\nn'
+[[ $calls == "sudo bash ops/enable-reboot.sh --always --local|docker compose restart validatorwatch|" ]]
+calls=""
+existing=yes
+run_install <<< ""
+run_install <<< $'3\nn'
+[[ $mode == 1 && -z $calls ]]
+run_install <<< $'2\ny\n\nn'
+[[ $calls == "sudo bash ops/enable-reboot.sh --always --lan 192.168.1.9/24 subnet|docker compose restart validatorwatch|" ]]
+calls=""
+run_install <<< $'3\ny'
+[[ $calls == "sudo bash ops/remove-controls.sh|docker compose restart validatorwatch|" ]]
+calls=""
+interactive=no
+run_install <<< "2"
+[[ $mode == 1 && -z $calls ]]
+"""
+    (tmp_path/"modes.sh").write_bytes(fixture.encode())
+    subprocess.run([bash, "--noprofile", "--norc", "modes.sh"], cwd=tmp_path, check=True)
+
+    # Redirect all host paths to the fixture and record removal arguments only.
+    remove = Path("ops/remove-controls.sh").read_text(encoding="utf8")
+    remove = remove.replace("[[ $EUID -eq 0 ]]", "true").replace("/etc/", "./etc/").replace("/run/", "./run/")
+    prefix = r"""
+mkdir -p etc/systemd/system run
+touch etc/systemd/system/validatorwatch-{reboot.socket,updates.service}
+flock() { return 0; }
+systemctl() {
+    echo "$*" >> actions
+    if [[ $1 == show ]]; then echo "$state"; fi
+}
+rm() { echo "remove $*" >> actions; }
+"""
+    (tmp_path/"remove.sh").write_bytes((prefix + remove).encode())
+    for state in ("activating", "inactive"):
+        result = subprocess.run([bash, "--noprofile", "--norc", "remove.sh"], cwd=tmp_path,
+                                env=dict(os.environ, state=state))
+        calls = (tmp_path/"actions").read_text()
+        if state == "activating":
+            assert result.returncode and "disable" not in calls and "remove" not in calls
+        else:
+            assert result.returncode == 0 and "disable --now validatorwatch-reboot.socket" in calls
+            assert "reboot.code" in calls and "lan.key" in calls and "daemon-reload" in calls

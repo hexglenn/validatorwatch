@@ -31,28 +31,14 @@ ValidatorWatch monitors one PulseChain validator host, its clients and their dut
 
 ## Install
 
-Choose one setup. Starting a second copy does not secure or stop an existing installation.
-
-### Basic monitoring without Docker access
-
-**Recommended for security-conscious users who can accept fewer readings.** Use a dedicated, unprivileged Linux account with no sudo rights, Docker socket access, access to signing keys or access to privileged client sockets. Use a fresh checkout and a new virtual environment. This option needs Git, Python 3.12 and venv support. Skip `install.sh` and the host helper.
-
-```bash
-git clone https://github.com/hexglenn/validatorwatch ~/validatorwatch &&
-cd ~/validatorwatch &&
-python3.12 -m venv .venv &&
-sed '/^docker==/d' requirements.txt > .venv/monitor-requirements.txt &&
-.venv/bin/python -m pip install -r .venv/monitor-requirements.txt &&
-BIND_ADDRESS=127.0.0.1 PORT=8090 WAN_STATE_PATH="$PWD/wan.json" .venv/bin/python -m app
-```
-
-Open `http://127.0.0.1:8090` locally or use [SSH forwarding](#local-or-ssh-access). Leave the process running. Press **Ctrl+C** to stop. To start again from the checkout, repeat the last line. This direct Python launch reads shell environment variables and does not load Compose’s `.env`.
-
-- **Available** — CPU, memory, accessible disks, network readings, readable update and reboot indicators, and reachable local geth, Beacon and MEV-Boost HTTP checks.
-- **Unavailable in this setup** — Docker status and logs, log-based validator counts and rewards, fee recipient discovery, persistent history and host actions. Unknown container cards and a missing Docker module message are expected. Keep the account outside the Docker group.
-- **Terminal only** — From another session, run `python3 ~/validatorwatch/watch.py --private`. The viewer requires a running dashboard API. It needs no Docker access and does not change the backend’s privileges.
-
 ### Full monitoring with Docker
+
+Run the installer as your normal user with Docker access. **Press Enter for option 1** or type **2** to add host controls. Both modes include the same monitoring features.
+
+| Choice | What happens |
+| --- | --- |
+| **1. Standard monitoring (default)** | No sudo prompt. A fresh installation has no host controls. An update preserves existing controls and LAN settings. |
+| **2. Monitoring + host controls** | Adds Start, Install updates and Restart host. Choose local/SSH or LAN HTTPS, then authorize setup with sudo. The helper sets geth, beacon and validator to restart automatically. Verify that no other machine signs with these keys. |
 
 For a fresh local-only installation, run these commands on the validator host. Leave direct LAN HTTPS disabled if prompted.
 
@@ -64,6 +50,12 @@ bash install.sh
 ```
 
 The installer updates the checkout, migrates legacy defaults, preserves custom settings and starts the dashboard. Check that no existing LAN HTTPS configuration or exported environment variable overrides your intended access settings. It does not start a No-IP updater. To install in another directory, substitute the same path in the first two lines. Review any custom repository before using `VALIDATORWATCH_REPO`.
+
+The terminal shortcut defaults to Yes. Optional MEV-Boost installation defaults to No and is offered only when no existing installation is detected. Neither choice requires the host controls helper.
+
+**Already installed?** Run `cd ~/validatorwatch && git pull --ff-only && bash install.sh` to see the menu again. Press **Enter** to keep the current setup. Choose [option 2](#optional-host-reboot) to refresh the helper or configure LAN HTTPS.
+
+**3. Remove host controls** appears only when an installation is detected. Confirm with **y** and sudo to remove Start, Install updates, Restart host, the confirmation code and LAN HTTPS credentials. The installer restarts only ValidatorWatch. HTTP monitoring and its bind address, history, firewall rules and Docker restart policies stay unchanged. Re-enabling controls creates a new code and any new HTTPS certificate needs verification.
 
 ## Open the dashboard
 
@@ -131,6 +123,27 @@ The terminal uses the running dashboard’s loopback API and the port from the c
 | q, Escape or Ctrl+C | Quit |
 
 Use `validatorwatch --once` for a plain ASCII snapshot. Piping the command also selects this mode. Snapshots also show personal details by default. Use `validatorwatch --once --private` before sharing output. Terminal monitoring is read-only. Use the web dashboard for operations.
+
+## Advanced setup
+
+### Basic monitoring without Docker access
+
+**Recommended for security-conscious users who can accept fewer readings.** Use a dedicated, unprivileged Linux account with no sudo rights, Docker socket access, access to signing keys or access to privileged client sockets. Use a fresh checkout and a new virtual environment. This option needs Git, Python 3.12 and venv support. Skip `install.sh` and the host helper.
+
+```bash
+git clone https://github.com/hexglenn/validatorwatch ~/validatorwatch &&
+cd ~/validatorwatch &&
+python3.12 -m venv .venv &&
+sed '/^docker==/d' requirements.txt > .venv/monitor-requirements.txt &&
+.venv/bin/python -m pip install -r .venv/monitor-requirements.txt &&
+BIND_ADDRESS=127.0.0.1 PORT=8090 WAN_STATE_PATH="$PWD/wan.json" .venv/bin/python -m app
+```
+
+Open `http://127.0.0.1:8090` locally or use [SSH forwarding](#local-or-ssh-access). Leave the process running. Press **Ctrl+C** to stop. To start again from the checkout, repeat the last line. This direct Python launch reads shell environment variables and does not load Compose’s `.env`.
+
+- **Available** — CPU, memory, accessible disks, network readings, readable update and reboot indicators, and reachable local geth, Beacon and MEV-Boost HTTP checks.
+- **Unavailable in this setup** — Docker status and logs, log-based validator counts and rewards, fee recipient discovery, persistent history and host actions. Unknown container cards and a missing Docker module message are expected. Keep the account outside the Docker group.
+- **Terminal only** — From another session, run `python3 ~/validatorwatch/watch.py --private`. The viewer requires a running dashboard API. It needs no Docker access and does not change the backend’s privileges.
 
 ## Configuration
 
@@ -214,7 +227,7 @@ Progress and matching duties persist in `/data/activity.sqlite3.beacon` in the e
 
 ## Install host updates
 
-On an APT host with controls enabled, refresh the helper with `sudo bash ops/enable-reboot.sh` after pulling this version. **Install updates** appears before **Restart host** over configured LAN HTTPS or loopback. Confirm with the same host code. The systemd job runs `apt update` then `apt upgrade -y` as root. It fails on index download errors and keeps existing configuration files on conflict. New dependencies are allowed. Packages requiring removals stay back. A successful upgrade clears the status message. Linux’s reboot-required marker triggers a Notice and the host never reboots automatically from this action. Package scripts may restart Docker or other services and interrupt voting. Schedule maintenance accordingly. Start and reboot requests are blocked while updates run. Check `sudo journalctl -u validatorwatch-updates.service` for results if disconnected. Pending counts use the host cache and may lag.
+On an APT host, choose **2** in the installer to install or refresh host controls. **Install updates** appears before **Restart host** over configured LAN HTTPS or loopback. Confirm with the same host code. The systemd job runs `apt update` then `apt upgrade -y` as root. It fails on index download errors and keeps existing configuration files on conflict. New dependencies are allowed. Packages requiring removals stay back. A successful upgrade clears the status message. Linux’s reboot-required marker triggers a Notice and the host never reboots automatically from this action. Package scripts may restart Docker or other services and interrupt voting. Schedule maintenance accordingly. Start and reboot requests are blocked while updates run. Check `sudo journalctl -u validatorwatch-updates.service` for results if disconnected. Pending counts use the host cache and may lag.
 
 ## Start a stopped container
 
@@ -230,13 +243,13 @@ On the HTTPS or loopback dashboard, **Start** replaces the status badge on a reg
 
 The helper targets Ubuntu and requires systemd, Docker Engine and the standard `validator`, `beacon` and `geth` names. The dashboard shows each container’s restart policy. Check that Docker starts on boot and all three policies are `always`. Confirm the host can boot unattended, any chain storage mounts automatically and SSH will be available after boot. You may miss duties during maintenance.
 
-Run the installer interactively. Every install or reinstall asks whether to install or update host controls. **No** is the default. Skipping does not run sudo, remove an existing helper or change restart policies. Noninteractive installs skip this prompt.
+Run the installer interactively. Fresh installs offer two modes. Existing controls add a removal choice. Pressing Enter or running unattended selects standard monitoring without changing an existing helper or Docker restart policies.
 
 ```bash
 cd ~/validatorwatch && git pull --ff-only && bash install.sh
 ```
 
-1. Choose **Yes** for host controls to authorize sudo, set the Docker restart policy to `always` for geth, beacon and validator in that order, and register the current container IDs. This allows Docker to start the validator on boot. First verify that these keys cannot sign on another host. MEV-Boost keeps its existing restart policy.
+1. Choose **2** to authorize host setup with sudo, set the Docker restart policy to `always` for geth, beacon and validator in that order, and register the current container IDs. This allows Docker to start the validator on boot. First verify that these keys cannot sign on another host. MEV-Boost keeps its existing restart policy.
 2. Choose **Yes** for LAN HTTPS and select your host’s private IPv4 address with its subnet prefix. The installer prints the HTTPS address and certificate fingerprint. Reserve the IP on your router. Choosing **No** at this second prompt selects local/SSH-only controls. The installer restarts only the dashboard to load the new configuration.
 3. At **Allow HTTPS from all private LAN subnets, including routed VLANs?**, press Enter for only the selected subnet or choose **Yes** for all private IPv4 networks. Keep the host address and prefix as displayed if they match the validator. Your router and firewall must already permit the connection. This option does not modify them.
 4. Retrieve the reusable code privately on the host with `sudo cat /etc/validatorwatch/reboot.code`. Reinstallation preserves this code. Never enter your sudo password in the dashboard.
