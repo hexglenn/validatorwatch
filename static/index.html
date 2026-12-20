@@ -183,7 +183,8 @@
           <details class="scan-details" x-show="client.log_scan || data?.containers?.verified">
             <summary>Log and Beacon scans</summary>
             <p class="hint"><strong>Validator logs</strong> recover local proposals and the earliest recorded attestation from retained Docker logs. After the first scan, startup checks new entries.</p>
-            <p class="hint"><strong>Beacon history</strong> checks which blocks made it onto the finalized chain, which sync committees included your validators and when their first vote was included. It can reach further back than the logs.</p>
+            <p class="hint"><strong>Beacon history</strong> checks the blockchain for accepted blocks, sync committee memberships and the first included vote. It can reach further back than the logs.</p>
+            <p class="hint"><strong>Updating</strong> means the scan has only checked part of the history for that card. Its 30-day, 365-day and overall totals may increase as the scan reaches older dates.</p>
             <p class="hint">The scanner saves progress and pauses between batches. A retry or gap means some history is still unverified. Live attesting continues independently.</p>
             <template x-if="client.log_scan">
               <div class="scan-progress">
@@ -204,7 +205,7 @@
                 </div>
               </template>
             </div>
-            <p class="hint">Local observations and finalized counts can overlap. Beacon totals cover only the history checked for current keys.</p>
+            <p class="hint">The totals come from the blockchain for your current validator keys. Local logs can include the same events, so avoid adding the two counts together.</p>
           </details>
           <div class="cards">
             <article class="card" :data-level="client.prysm?.attestation?.level || 'unknown'">

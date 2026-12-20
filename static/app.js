@@ -110,17 +110,21 @@ function dashboard() {
       return parts.join(" · ");
     },
     confirmed(kind) {
-      const row = this.verified()[kind];
+      const history = this.verified(), row = history[kind];
       if (!row) return "";
       const [month, year, all] = row[kind === "blocks" ? "block" : "committee"];
-      return "Finalized · " + month + " in 30 days · " + year + " in 365 days · " + all + " total checked";
+      // Private mode omits the exact range but retains each scan's progress.
+      const state = history.progress?.[kind]?.state;
+      const complete = !row.gaps && (state ? state === "complete" : row.complete);
+      return month + " in 30 days · " + year + " in 365 days · " + all + " total" +
+        (complete ? "" : " (Updating)");
     },
     verified() { return this.data?.containers?.verified || {}; },
     chainDate(stamp) {
       return stamp ? new Date(stamp * 1000).toISOString().slice(0, 16).replace("T", " ") + " UTC" : "—";
     },
     coverage(section) {
-      if (!section) return "Waiting for finalized history";
+      if (!section) return "Waiting for blockchain history";
       if (this.hidden) return section.days.toFixed(1) + " days checked";
       return this.chainDate(section.start) + " to " + this.chainDate(section.end) +
         (section.complete ? " · earliest eligible epoch reached" : " · partial history");

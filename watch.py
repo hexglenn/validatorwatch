@@ -173,9 +173,12 @@ def sections(data, private):
         else:
             for kind, metric, label in (("blocks","block","Blocks"), ("sync","committee","Memberships")):
                 window = verified.get(kind)
+                progress = verified.get("progress", {}).get(kind)
                 if window:
                     month, year, total = window[metric]
-                    rows.append((f"{label}  {month} in 30d  {year} in 365d  {total} checked total", "bold"))
+                    complete = progress["state"] == "complete" if progress else window.get("complete")
+                    suffix = "" if complete and not window.get("gaps") else " (Updating)"
+                    rows.append((f"{label}  {month} in 30d  {year} in 365d  {total} total{suffix}", "bold"))
                     rows.append((f"{window['days']:.1f} days checked" if private else
                                  date(window["start"]) + " to " + date(window["end"]), ""))
                     if window.get("gaps"):
@@ -184,7 +187,6 @@ def sections(data, private):
                         rows.append(("Missed proposals: " + str(window.get("miss", [None,None,"Unavailable"])[2]), ""))
                 else:
                     rows.append((label + " pending", ""))
-                progress = verified.get("progress", {}).get(kind)
                 if progress:
                     rows.append((progress["label"], "ok" if progress["state"] == "complete" else "accent"))
             vote = verified.get("progress", {}).get("vote")
@@ -195,7 +197,7 @@ def sections(data, private):
                     if verified.get(key):
                         rows.append((name + " " + date(verified[key]), ""))
             rows.extend((kind + " " + note, "warn") for kind,note in verified.get("errors", {}).items())
-        yield "Finalized Beacon history", rows
+        yield "Blockchain history", rows
     if not private:
         for card in cards:
             if card.get("filtered_logs") and card.get("logs"):
