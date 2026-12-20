@@ -9,6 +9,8 @@ import sqlite3
 import time
 from contextlib import closing
 from urllib.parse import urlsplit
+from pathlib import Path
+from app.config import host_proc
 
 from app.collectors import prysm
 
@@ -20,6 +22,51 @@ class Unavailable(Exception):
     pass
 
 
+class HeaderPace:
+    """Allow faster serial header reads only with measured spare capacity."""
+    def __init__(self):
+        self.previous = None
+        self.next_sample = self.slow_until = 0
+        self.rate = 1
+
+    def sample(self):
+        root = Path(host_proc())
+        with (root / "stat").open() as f:
+            # Sum through steal. Guest ticks are already included in user time.
+            ticks = list(map(int, f.readline().split()[1:9]))
+        memory = {}
+        with (root / "meminfo").open() as f:
+            for line in f:
+                key, _, value = line.partition(":")
+                if key in ("MemTotal", "MemAvailable"):
+                    memory[key] = int(value.split()[0])
+        return sum(ticks), ticks[3], ticks[4], memory["MemAvailable"]/memory["MemTotal"]
+
+    def interval(self, now):
+        if now < self.slow_until:
+            return 1.0
+        if now >= self.next_sample:
+            self.next_sample = now + 2
+            try:
+                before = self.previous
+                self.previous = self.sample()
+                if before:
+                    total, idle, wait, free = self.previous
+                    elapsed = total - before[0]
+                    spare = (elapsed > 0 and (idle-before[1])/elapsed >= .45
+                             and 0 <= (wait-before[2])/elapsed < .03 and free >= .20)
+                    self.rate = min(8, self.rate * 2) if spare else 1
+            except (OSError, IndexError, KeyError, ValueError, ZeroDivisionError):
+                self.previous = None
+                self.rate = 1
+        return 1 / self.rate
+
+    def backoff(self, now):
+        self.rate = 1
+        self.previous = None
+        self.slow_until = now + 30
+
+
 class Local:
     """One bounded request at a time. No proxy, redirects or remote key lookup."""
     def __init__(self, url, stop=None):
@@ -29,17 +76,41 @@ class Local:
             raise Unavailable("Local Beacon HTTP required")
         self.port = parsed.port or 80
         self.host = "::1" if parsed.hostname == "::1" else "127.0.0.1"
-        self.next_call = 0
+        self.last_start = -1
+        self.headers = HeaderPace()
+        self.last_header = False
+        self.header_count = 0
 
     def __call__(self, path, *, missing=False, live=False):
-        delay = max(0, self.next_call - time.monotonic())
+        # Only consecutive canonical header lookups can accelerate. State
+        # regeneration, duties and live forecasts stay at their original rate.
+        header_read = path.startswith("v1/beacon/headers/")
+        now = time.monotonic()
+        interval = self.headers.interval(now) if header_read and self.last_header else 1
+        delay = max(0, self.last_start + interval - now)
         if self.stop is not None:
             if self.stop.wait(delay):
                 raise Unavailable("Stopped")
         else:
             time.sleep(delay)
-        self.next_call = time.monotonic() + 1
-        with closing(http.client.HTTPConnection(self.host, self.port, timeout=5)) as conn:
+        self.last_start = time.monotonic()
+        self.last_header = header_read
+        try:
+            result = self.request(path, missing, live)
+        except Exception:
+            if header_read:
+                self.headers.backoff(time.monotonic())
+            raise
+        if header_read:
+            self.header_count += 1
+            finished = time.monotonic()
+            if finished - self.last_start >= .08:
+                self.headers.backoff(finished)
+        return result
+
+    def request(self, path, missing, live):
+        timeout = 12 if not live and path.endswith("/sync_committees") else 5
+        with closing(http.client.HTTPConnection(self.host, self.port, timeout=timeout)) as conn:
             conn.request("GET", "/eth/" + path, headers={"Accept": "application/json"})
             r = conn.getresponse()
             if missing and r.status in (400, 404, 405, 410, 501):
@@ -161,6 +232,7 @@ class Scan:
         self.scope = info["scope"]
         self.size, self.period = info["size"], info["period"]
         self.ids = info["indices"]
+        self.unavailable_duties = 0
         self.target = None
         self.committees = {}
         db.execute("CREATE TABLE IF NOT EXISTS cursors (scope TEXT PRIMARY KEY, state TEXT)")
@@ -228,23 +300,42 @@ class Scan:
 
     def proposals(self, epoch):
         assigned = None
-        if "slot_" + str(epoch) not in self.state:
+        # Avoid two unsupported historical duty queries per epoch. Probe
+        # periodically in case the client can serve a different date range.
+        if self.unavailable_duties >= 3 and self.unavailable_duties < 18:
+            self.unavailable_duties += 1
+        elif "slot_" + str(epoch) not in self.state:
             try:
                 assigned = duties(self.api, epoch, self.size)
             except (Unavailable, TimeoutError):
                 # An unavailable duties endpoint does not rule out canonical headers.
                 # Header verification retains all normal finality checks.
                 pass
+            if assigned is not None:
+                self.unavailable_duties = 0
+            else:
+                self.unavailable_duties = min(self.unavailable_duties + 1, 3)
         events = []
         if assigned is None:
             # Older clients may retain finalized blocks but not past assignments.
             # Resume even within a partially scanned epoch after a shutdown.
             key = "slot_" + str(epoch)
             slot = self.state.get(key, max(1, epoch*self.size))
-            for slot in range(slot, (epoch+1)*self.size):
-                proposer = header(self.api, slot)
-                self.state[key] = slot+1
-                self.save([("block",slot,1)] if proposer in self.ids else [])
+            # Commit the cursor with its events every eight headers. A crash
+            # repeats at most eight reads and can never skip an unsaved block.
+            try:
+                for slot in range(slot, (epoch+1)*self.size):
+                    proposer = header(self.api, slot)
+                    self.state[key] = slot+1
+                    if proposer in self.ids:
+                        events.append(("block",slot,1))
+                    if (slot+1) % 8 == 0 and slot+1 < (epoch+1)*self.size:
+                        self.save(events)
+                        events = []
+            except Exception:
+                if key in self.state:
+                    self.save(events)
+                raise
             self.state.pop(key, None)
             self.state["headers_only"] = True
             return events
@@ -412,15 +503,17 @@ def batch(path, url, stop, pace):
     with closing(sqlite3.connect(path, timeout=3)) as db:
         scan = Scan(db, api, info)
         errors = {}
-        def publish(resting=False):
+        def publish(resting=False, pause=60):
             global latest
             latest = dict(scan.report(time.time()), errors=errors.copy(),
-                          checked=int(time.time()), retry_at=int(time.time())+60 if resting else None,
+                          checked=int(time.time()), retry_at=int(time.time())+pause if resting else None,
+                          reader=(f"{api.header_count:,} header reads this batch · "
+                                  f"limit {api.headers.rate}/s" if api.header_count else None),
                           progress=pace.progress(scan, errors, time.monotonic(), resting))
 
         publish()
         deadline = time.monotonic() + 240
-        for _ in range(240):
+        for iteration in range(240):
             progress = False
             for lane in ("blocks", "sync", "vote"):
                 if stop.is_set():
@@ -445,10 +538,13 @@ def batch(path, url, stop, pace):
                                 progress = True
                         except (Unavailable, ValueError, TypeError, KeyError, OSError, http.client.HTTPException):
                             pass
-            done = not progress or time.monotonic() >= deadline
-            publish(resting=done)
+            done = not progress or time.monotonic() >= deadline or iteration == 239
+            # Short breaks for productive scans, normal polling for idle or
+            # blocked scans. Heavy historical state calls remain serial.
+            pause = 10 if progress and api.headers.rate > 1 else 60
+            publish(resting=done, pause=pause)
             if done:
-                return
+                return pause
 
 
 async def monitor(settings):
@@ -463,13 +559,14 @@ async def monitor(settings):
     latest = {"status": "Connecting to local Beacon node…"}
     try:
         while True:
+            delay = 60
             try:
-                await asyncio.to_thread(batch, path, settings.beacon_api, stop, pace)
+                delay = await asyncio.to_thread(batch, path, settings.beacon_api, stop, pace)
             except Unavailable as exc:
                 latest = {"status": f"{exc} · retry in 60 seconds"}
             except Exception:
                 # Keep endpoint URLs and validator identifiers out of errors.
                 latest = {"status": "Local Beacon history unavailable · will retry"}
-            await asyncio.sleep(60)
+            await asyncio.sleep(delay or 60)
     finally:
         stop.set()

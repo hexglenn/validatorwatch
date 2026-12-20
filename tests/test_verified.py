@@ -191,3 +191,40 @@ def test_sync_uses_alternate_finalized_state():
     scan = v.Scan(sqlite3.connect(":memory:"), api, info())
     assert scan.advance("sync")
     assert scan.report(1100)["sync"]["committee"][2] == 1
+
+
+def test_header_rate_ramp_and_pressure(monkeypatch):
+    throttle = v.HeaderPace()
+    samples = iter([(100, 60, 0, .5), (200, 120, 0, .5), (300, 180, 0, .5),
+                    (400, 240, 0, .5), (500, 255, 0, .5), (600, 320, 6, .5),
+                    (700, 390, 6, .1), (800, 460, 6, .5)])
+    monkeypatch.setattr(throttle, "sample", lambda: next(samples))
+    assert [throttle.interval(t) for t in range(0, 16, 2)] == [1, .5, .25, .125, 1, 1, 1, .5]
+    throttle.backoff(15)
+    assert throttle.interval(44) == 1
+    monkeypatch.setattr(throttle, "sample", lambda: (_ for _ in ()).throw(OSError()))
+    assert throttle.interval(46) == 1
+
+
+def test_header_checkpoints_resume_and_probe():
+    db = sqlite3.connect(":memory:")
+    calls = []
+    def api(path, **opts):
+        calls.append(path)
+        if "proposer" in path:
+            return None
+        slot = int(path.split("/")[-1])
+        if slot == 650 and calls.count(path) == 1:
+            raise TimeoutError()
+        return block(slot)
+    config = dict(info(), size=32, end=20)
+    scan = v.Scan(db, api, config)
+    with pytest.raises(TimeoutError):
+        scan.advance("blocks")
+    scan = v.Scan(db, api, config)
+    assert scan.state["slot_20"] == 650
+    for _ in range(19):
+        assert scan.advance("blocks")
+    assert calls.count("v1/beacon/headers/640") == 1
+    assert scan.report(10000)["blocks"]["block"][2] == 19*32
+    assert sum("proposer" in path for path in calls) == 8
