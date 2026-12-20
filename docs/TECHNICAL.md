@@ -4,9 +4,9 @@ Day-to-day install, the dashboard URL, and stopping or updating are in the [READ
 
 ValidatorWatch is a single-container status page for one PulseChain validator PC. Leave it open in a browser. It shows whether that machine, its four client containers, its public address, and its path to the internet are fine.
 
-It watches the host it runs on. Monitoring is local. Starting containers and rebooting require a separately installed host helper and confirmation.
+**Never expose either dashboard port to the public internet.** The installer defaults to all IPv4 interfaces on port 8090 unless configured otherwise. The [recommended installation](../README.md#install) binds HTTP to loopback before startup. Optional LAN HTTPS on 8091 is configured separately. [Verify dashboard access](#verify-dashboard-access) before use.
 
-The page listens on every interface, port 8090. On the validator machine that is `http://127.0.0.1:8090`. From another machine on the LAN, use that host's address and the same port. It shows:
+Starting containers, installing updates and rebooting require the optional host helper and confirmation. Monitoring requires no login. The dashboard includes the following readings.
 
 - A color banner: green healthy, lime notice, yellow warning, red down. Gray means that check could not be measured.
 - Host CPU, memory, disk free (the chain-data volume when it can be found), load, uptime, and network throughput. CPU and memory keep a short sparkline.
@@ -18,13 +18,13 @@ The page refreshes every 10 seconds. A failed check is shown as unknown or warni
 
 ## Quick start
 
-The usual install is the one-liner in the [README](../README.md). If you already have a checkout, from this directory:
+Use the [README installation instructions](../README.md#install). For an existing checkout, check `BIND_ADDRESS=127.0.0.1` in `.env` and review any existing HTTPS configuration before rebuilding.
 
 ```bash
 docker compose down && docker compose up -d --build
 ```
 
-Open `http://127.0.0.1:8090` on this host, or `http://<validator-ip>:8090` from another machine on the LAN. After a code or bind change, use that same `down` and `up --build` pair so the new process replaces the old one.
+Open `http://127.0.0.1:8090` on the host or use [SSH forwarding](../README.md#local-or-ssh-access).
 
 The same container without compose:
 
@@ -36,14 +36,14 @@ docker run -d --name validatorwatch --restart unless-stopped \
   -v /:/host:ro \
   -e HOST_ROOT=/host \
   -e HOST_PROC=/host/proc \
-  -e BIND_ADDRESS=0.0.0.0 \
+  -e BIND_ADDRESS=127.0.0.1 \
   -e PORT=8090 \
   validatorwatch:local
 ```
 
 Stop it with `docker rm -f validatorwatch` or `docker compose down`.
 
-Check the API from this host or from the LAN address:
+Check the API from this host.
 
 ```bash
 curl -fsS http://127.0.0.1:8090/api/health
@@ -63,7 +63,7 @@ Paste a second service next to geth, beacon, validator, and mev-boost. Keep thei
     restart: unless-stopped
     network_mode: host
     environment:
-      BIND_ADDRESS: 0.0.0.0
+      BIND_ADDRESS: 127.0.0.1
       PORT: "8090"
       HOST_ROOT: /host
       HOST_PROC: /host/proc
@@ -251,12 +251,42 @@ Disk alerts use the host mount, not the container's own writable layer. If `/` i
 
 ## Security
 
-- The default bind is `0.0.0.0`. Any machine that can open port 8090 on this host can read unredacted metrics. Show info returns only recognized event names, timestamps and numeric operational fields for all client logs. No log lines appear in private mode. There is no login. That is the trade-off for opening the page from other machines on the LAN.
-- Do not port-forward this to the WAN. Keep the port on the admin LAN. Set `BIND_ADDRESS=127.0.0.1` when the page should stay on this machine, and use an SSH tunnel from elsewhere.
-- There is no CORS header. A website in the same browser cannot read the API from another origin.
-- `docker.sock` is root-equivalent on the host. This process only lists, inspects, reads logs, and reads one-shot stats. The optional local bridge can ask the host helper to start registered containers or perform an ordered reboot. A read-only mount is still a privileged read of the engine. If the engine rejects calls on a `:ro` socket, mount it without `:ro`. That does not make the socket safer; it only lets the API connection write its requests.
-- Mounting the host root at `/host` is how disk free space is measured. The process can then read host files, including paths you did not mean to expose. Mount only the chain data directory and set `DATA_DIR` if you want a narrower view. The app does not open validator keystores or password files on purpose.
+**Never expose HTTP 8090, HTTPS 8091 or a custom dashboard port to the internet.** Keep validator peer traffic separate. No dashboard access is needed for other validators to communicate with your node.
+
+- Use a dedicated validator network or VLAN. Deny management connections from general-purpose PCs, guests and IoT devices. Permit only a trusted admin device. A VLAN needs routing and firewall rules to isolate it. Check VPN routes and source NAT too.
+- Monitoring has no login. A reachable dashboard reveals operational and financial details. The browser privacy toggle and same-origin protections cannot prevent a direct request for the normal API. Plain HTTP can be read or modified in transit. Use SSH or fingerprint-verified HTTPS.
+- The optional helper accepts a reusable confirmation code over loopback HTTP or configured LAN HTTPS. Anyone with the code and an allowed connection could initiate updates, start eligible containers or reboot the host. Treat an unexpected certificate change as a reason to stop and verify on the host.
+- The container reads the host filesystem through `/host` and has [Docker daemon access](https://docs.docker.com/engine/security/). A read-only socket mount does not enforce read-only Docker API operations. Compromise of this service could compromise the entire validator host. Review code and dependencies, and keep the host patched.
 - The k3s Deployment drops the service-account token (`automountServiceAccountToken: false`). It does not need the Kubernetes API.
+
+### Verify dashboard access
+
+The supplied Linux Compose file uses [host networking](https://docs.docker.com/engine/network/drivers/host/). Docker [creates no filtering rules for this mode](https://docs.docker.com/engine/network/packet-filtering-firewalls/). Check the host input firewall and router separately. Skipping router forwarding alone leaves LAN routes intact. A public interface, permissive cloud firewall or public proxy can expose a service without a router port forward.
+
+1. For local-only HTTP, set `BIND_ADDRESS=127.0.0.1` in `~/validatorwatch/.env` and run `cd ~/validatorwatch && docker compose up -d`. If LAN HTTPS was enabled, turn off just that listener with the commands below. They preserve the local helper and code.
+
+   ```bash
+   cd ~/validatorwatch &&
+   sudo mv /etc/validatorwatch/lan.conf /etc/validatorwatch/lan.disabled &&
+   docker compose restart validatorwatch
+   ```
+
+2. Check the actual listening addresses and the active firewall. Adjust the ports if customized.
+
+   ```bash
+   sudo ss -ltnp '( sport = :8090 or sport = :8091 )'
+   sudo ufw status verbose
+   ```
+
+   For local-only access expect `127.0.0.1:8090` and no listener on 8091. A wildcard such as `0.0.0.0`, `*` or `[::]` listens beyond loopback. Inactive UFW provides no protection of its own. Check whichever firewall actually manages this host, including IPv6. Before changing remote firewall policy, preserve SSH access and the required validator peer ports.
+
+3. For optional direct LAN HTTPS, keep HTTP local. With [UFW](https://ubuntu.com/server/docs/how-to/security/firewalls/) already active, default incoming deny and no broader allow rules, this example permits a single admin computer. Replace both example addresses. Do not enable UFW blindly over SSH.
+
+   ```bash
+   sudo ufw allow proto tcp from 192.168.20.10 to 192.168.30.20 port 8091
+   ```
+
+4. From a device that should be blocked, try both URLs using the validator's LAN address. Neither should connect. A page, HTTP error or certificate prompt means the listener is reachable. Review any broader rules, router mappings, reverse proxies and public tunnels. Confirm the intended access still works from the admin device.
 
 ## Troubleshooting
 
@@ -268,14 +298,7 @@ docker compose down && docker compose up -d --build
 
 `docker ps` should show `validatorwatch`. `docker logs validatorwatch` prints `listening on 0.0.0.0:8090` unless you set another `BIND_ADDRESS`. `curl -fsS http://127.0.0.1:8090/api/health` should return JSON. A bind error usually means the port is taken.
 
-**Another machine gets connection refused or a timeout.** On this host, `ss -ltn | grep 8090` should show `0.0.0.0:8090`. If it shows `127.0.0.1:8090`, the running container still has the old bind: run the compose command above, and check that `.env` does not set `BIND_ADDRESS=127.0.0.1`. If the socket is `0.0.0.0:8090` and other machines still cannot connect, the host firewall is dropping the port. With ufw:
-
-```bash
-sudo ufw allow from 192.168.1.0/24 to any port 8090 proto tcp
-sudo ufw status
-```
-
-Replace `192.168.1.0/24` with your own LAN subnet. Allow that subnet only. Do not use `ufw allow 8090` without a `from` address.
+**Another machine gets connection refused or a timeout.** This is expected for local-only HTTP. Use [SSH forwarding](../README.md#local-or-ssh-access) or [verify dashboard access](#verify-dashboard-access) before changing network rules.
 
 **Port 8090 is already in use.** Pick an available `PORT` and open that URL.
 

@@ -1,6 +1,26 @@
 # ValidatorWatch
 
-ValidatorWatch is a status page for one PulseChain validator machine. It shows whether the PC, geth, the beacon, the validator client, and mev-boost are up, plus peer counts, the public IP, and a simple internet check. It only watches the machine it runs on. Host control is optional and disabled on a fresh install unless you opt in.
+ValidatorWatch monitors one PulseChain validator host, its clients and their duties. The web dashboard and terminal show health, balances and recent activity. Host controls are optional.
+
+> [!CAUTION]
+> **Never expose ValidatorWatch to the public internet.** Do not port-forward TCP **8090** or **8091**, publish them through a public proxy or tunnel, or allow public access to a custom dashboard port. These ports are separate from the peer ports used by geth and Beacon.
+>
+> **The dashboard has no login.** Anyone who can reach the dashboard can request the full status, including IP addresses, validator counts, balances, fee recipient addresses and filtered logs. **Hide info** protects what you share on screen. The confirmation code protects host actions only.
+
+**Use at your own risk.** Blocking inbound connections to both dashboard ports on every external interface prevents direct remote access through those ports. Local users, software on the host and any configured proxies or tunnels may still reach the dashboard. Verify your network settings before relying on them. You are responsible for protecting your validator, signing keys and host.
+
+## Before you install
+
+1. **Isolate the validator.** Use [network segmentation](https://www.cisa.gov/sites/default/files/2023-01/layering-network-security-segmentation_infographic_508_0.pdf) to put it on a dedicated network or VLAN. Block access from everyday PCs, guest Wi-Fi and Internet of Things (IoT) devices such as cameras and smart TVs. Enforce separation with firewall rules between networks. Allow management traffic only from a trusted admin device.
+2. **Start with local access.** The installer normally binds HTTP to all IPv4 interfaces. Devices on the LAN may reach it even with no router port forwarding. The example below limits HTTP to this host before the first start. For remote access, use [SSH forwarding](#local-or-ssh-access).
+3. **Keep host controls disabled unless needed.** If enabled, Start, Install updates and Restart host can affect validator uptime. Protect the reusable confirmation code like a password. Review the source before installing or updating because ValidatorWatch has privileged [Docker and host filesystem access](docs/TECHNICAL.md#security).
+
+| Dashboard port | Who can use it | Recommended setup |
+| --- | --- | --- |
+| TCP 8090 · HTTP | Every device that can connect can read monitoring data in cleartext. Remote HTTP controls are disabled. | Bind to `127.0.0.1` and use it locally or over SSH. |
+| TCP 8091 · optional HTTPS | Allowed LAN clients can read the dashboard without a login. Host actions also require the code. | Leave off unless needed. Restrict the firewall to trusted admin devices and [verify the certificate fingerprint](#direct-lan-access). |
+
+**Already installed?** Set `BIND_ADDRESS=127.0.0.1` in `~/validatorwatch/.env` and run `cd ~/validatorwatch && docker compose up -d` to limit HTTP. **HTTPS is independent.** If previously enabled, [check both listeners and disable LAN HTTPS if needed](docs/TECHNICAL.md#verify-dashboard-access). Declining a helper update leaves existing controls in place.
 
 ![ValidatorWatch dashboard with illustrative sample data](image.jpg)
 
@@ -8,25 +28,16 @@ ValidatorWatch is a status page for one PulseChain validator machine. It shows w
 
 ## Install
 
-On the validator machine:
+For a fresh local-only installation, run these commands on the validator host. Leave direct LAN HTTPS disabled if prompted.
 
 ```bash
-git clone https://github.com/hexglenn/validatorwatch ~/validatorwatch && bash ~/validatorwatch/install.sh
+git clone https://github.com/hexglenn/validatorwatch ~/validatorwatch &&
+cd ~/validatorwatch &&
+sed 's/^BIND_ADDRESS=.*/BIND_ADDRESS=127.0.0.1/' .env.example > .env &&
+bash install.sh
 ```
 
-That clones into `~/validatorwatch`, writes a default `.env` if you do not have one, and starts the dashboard. Running it again is safe: it updates the checkout, migrates legacy defaults and keeps custom values, and rebuilds. It does not start a No-IP updater.
-
-`install.sh` clones from GitHub unless you set `VALIDATORWATCH_REPO`:
-
-```bash
-VALIDATORWATCH_REPO='https://example.com/validatorwatch.git' ./install.sh
-```
-
-To put the files somewhere else, clone that path and run the script that lands there:
-
-```bash
-git clone https://github.com/hexglenn/validatorwatch /opt/validatorwatch && bash /opt/validatorwatch/install.sh
-```
+The installer updates the checkout, migrates legacy defaults, preserves custom settings and starts the dashboard. Check that no existing LAN HTTPS configuration or exported environment variable overrides your intended access settings. It does not start a No-IP updater. To install in another directory, substitute the same path in the first two lines. Review any custom repository before using `VALIDATORWATCH_REPO`.
 
 ## Open the dashboard
 
@@ -34,9 +45,7 @@ git clone https://github.com/hexglenn/validatorwatch /opt/validatorwatch && bash
 
 On the validator machine, open `http://127.0.0.1:8090`.
 
-From another computer on your network, open `http://<that-machine-ip>:8090`. The install script prints the address when it finishes. For direct LAN control, opt into [HTTPS on port 8091](#direct-lan-access).
-
-There is no login. Do not forward this port to the internet. If another machine on your LAN cannot connect, allow the port from your own subnet only. The [technical notes](docs/TECHNICAL.md) have a ufw example.
+From a trusted admin computer, use [SSH forwarding](#local-or-ssh-access) or explicitly enable [direct LAN HTTPS](#direct-lan-access). With HTTPS enabled, you can keep HTTP local. The HTTPS subnet setting never restricts HTTP. A compromised device on an allowed network can read sensitive information and reach the control endpoints. Use the [firewall and access checks](docs/TECHNICAL.md#verify-dashboard-access) before relying on network isolation.
 
 Use the up and down buttons beside any section heading to arrange the dashboard. Each browser remembers the order separately for HTTP and HTTPS. Status and alerts stay at the top.
 
@@ -99,14 +108,14 @@ Use `validatorwatch --once` for a plain ASCII snapshot. Piping the command also 
 
 ## Configuration
 
-Settings live in `~/validatorwatch/.env`. The usual names for a single validator are already filled in:
+Settings live in `~/validatorwatch/.env`. The recommended local-only HTTP configuration for one validator is shown below. Without an explicit setting, the installer and Compose default to all IPv4 interfaces.
 
 ```bash
 CONTAINER_GETH=geth
 CONTAINER_BEACON=beacon
 CONTAINER_VALIDATOR=validator
 CONTAINER_MEVBOOST=mev-boost
-BIND_ADDRESS=0.0.0.0
+BIND_ADDRESS=127.0.0.1
 PORT=8090
 GETH_P2P_PORT=30303
 BEACON_P2P_PORT=12000,13000
@@ -208,7 +217,7 @@ cd ~/validatorwatch && git pull --ff-only && bash install.sh
 
 ### Direct LAN access
 
-Open `https://<validator-IP>:8091` from an allowed subnet. For example, a host at 192.168.1.20 would use `https://192.168.1.20:8091`. All-private mode accepts sources in `10.0.0.0/8`, `172.16.0.0/12` and `192.168.0.0/16`. This includes reachable guest networks, so restrict those at your firewall if needed. The setting controls HTTPS only. The HTTP monitoring port has its own `BIND_ADDRESS` and firewall rules.
+Open `https://<validator-IP>:8091` from an allowed subnet. For example, a host at 192.168.1.20 would use `https://192.168.1.20:8091`. All-private mode accepts sources in `10.0.0.0/8`, `172.16.0.0/12` and `192.168.0.0/16`. This can include reachable guest, IoT and VPN networks. Keep the narrower scope unless needed and block untrusted clients at the firewall. If your admin computer is on another VLAN, allow only its source IP to reach 8091. The setting controls HTTPS only. The HTTP monitoring port has its own `BIND_ADDRESS` and firewall rules.
 
 The installer generates a self-signed certificate. Before trusting it, compare its SHA-256 fingerprint in the browser with the value printed by the installer or run this on the trusted host.
 
