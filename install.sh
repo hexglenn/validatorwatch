@@ -143,14 +143,34 @@ if [[ ! -f "$env_file" ]]; then
 fi
 current_bind=$(awk -F= '/^[[:space:]]*(export[[:space:]]+)?BIND_ADDRESS[[:space:]]*=/ {value=$2} END {print value}' "$env_file")
 choose_http "$current_bind"
+public_mode=$(awk -F= '/^[[:space:]]*(export[[:space:]]+)?PUBLIC_BEACON_HISTORY[[:space:]]*=/ {value=$2} END {print value}' "$env_file")
+case "$public_mode" in fallback|accelerated) ;; *) public_mode=off ;; esac
+if [[ -t 0 && "$mode" != 3 ]]; then
+  echo
+  echo "Optional public history from rpc-beacon.pulsechain.com"
+  echo "The provider sees your IP and requested slots/epochs, which may reveal activation time."
+  echo "Validator matching stays local. Public records are trusted for historical statistics."
+  echo "Y fills missing sync committee and first inclusion data."
+  echo "A also requests old proposer schedules (up to one request per missing epoch, potentially hundreds of thousands)."
+  while read -r -p "Use public history? [n=off, y=fallback, a=accelerated, Enter=$public_mode] " answer; do
+    case "$answer" in
+      "") break ;;
+      n|N|no|No|NO) public_mode=off; break ;;
+      y|Y|yes|Yes|YES) public_mode=fallback; break ;;
+      a|A) public_mode=accelerated; break ;;
+    esac
+  done
+fi
 # Preserve unrelated settings. Never execute the contents of .env.
 tmp=$(mktemp "${env_file}.XXXXXX")
-awk -v choice="$http_choice" '
+awk -v choice="$http_choice" -v public_mode="$public_mode" '
+  /^[[:space:]]*(export[[:space:]]+)?PUBLIC_BEACON_HISTORY[[:space:]]*=/ {next}
   /^PORT=/ { port=1; if ($0 ~ /^PORT=(8080|8091)[[:space:]]*$/) $0="PORT=8090" }
   /^BEACON_API=/ { api=1; if ($0 == "BEACON_API=http://127.0.0.1:5052") $0="BEACON_API=http://127.0.0.1:3500" }
   choice && /^[[:space:]]*(export[[:space:]]+)?(BIND_ADDRESS|HTTP_LAN_ONLY)[[:space:]]*=/ {next}
   { print }
   END {
+    print "PUBLIC_BEACON_HISTORY=" public_mode
     if (!port) print "PORT=8090"
     if (!api) print "BEACON_API=http://127.0.0.1:3500"
     if (choice) {
@@ -160,7 +180,7 @@ awk -v choice="$http_choice" '
   }' "$env_file" > "$tmp"
 mv -- "$tmp" "$env_file"
 # Compose would otherwise let an exported wildcard override local-only.
-unset BIND_ADDRESS HTTP_LAN_ONLY
+unset BIND_ADDRESS HTTP_LAN_ONLY PUBLIC_BEACON_HISTORY
 docker compose up -d --build
 
 port="8090"

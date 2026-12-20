@@ -49,7 +49,7 @@ For a trusted LAN, answer **y** at **Allow LAN monitoring?** and open `http://<v
 
 Use the [install or update command](#tldr--install-or-update) above.
 
-**Press Enter at both prompts for standard monitoring with local-only access.** Both installation modes include the same monitoring features.
+**Press Enter at the prompts for standard monitoring with local-only access.** Both installation modes include the same monitoring features.
 
 | Choice | What happens |
 | --- | --- |
@@ -57,6 +57,8 @@ Use the [install or update command](#tldr--install-or-update) above.
 | **2. Monitoring + host controls** | Adds Start, Install updates and Restart host. Choose local/SSH or LAN HTTPS, then authorize setup with sudo. The helper sets geth, beacon and validator to restart automatically. Verify that no other machine signs with these keys. |
 
 At **Allow LAN monitoring?**, press **Enter** for local-only HTTP (`http://127.0.0.1:8090`) or type **y** to allow monitoring from private IPv4 networks (`http://<validator-IP>:8090`). The installer saves your choice before starting the dashboard. Unattended fresh installs stay local. On updates, Enter keeps your current HTTP setting.
+
+At **Use public history?**, press **Enter** to keep history local on a fresh install. Choose **Y** for missing committee and attestation data or **A** to also speed up older proposal searches. [Review privacy and request volume](#optional-public-history) before enabling either. On updates, Enter keeps your choice and **N** disables future public history requests.
 
 LAN monitoring has no login or encryption. Limit access with your firewall. The installer does not open firewall ports. Optional HTTPS on 8091 is configured separately in option 2. You can keep HTTP local and use HTTPS for LAN access. Selecting local-only HTTP does not turn off previously enabled HTTPS.
 
@@ -241,6 +243,20 @@ The web dashboard and terminal details show local submissions and finalized chai
 Each history card shows scan progress and the range checked. The ETA uses up to 15 minutes of measured speed, including pauses between batches. It appears after at least one minute and three completed units. The first inclusion search has no predictable end and shows its status instead.
 
 Progress and matching duties persist in `/data/activity.sqlite3.beacon` in the existing named volume. Updates resume on restart. The first scan can take days or longer. Changing networks or the activated key set starts a separate history. See [scan details](docs/TECHNICAL.md#finalized-beacon-history).
+### Optional public history
+
+Run the installer again to change this setting. Both monitoring modes support it without extra privileges.
+
+| Choice | PUBLIC_BEACON_HISTORY | What it does |
+|---|---|---|
+| N (fresh default) | off | Uses only your local node for Beacon history. |
+| Y | fallback | When local history is unavailable, checks historical sync memberships and searches for the first included attestation. |
+| A | accelerated | Includes Y and requests a whole proposer schedule when local assignments are unavailable. |
+
+The [PulseChain Beacon API](https://rpc-beacon.pulsechain.com/eth/v1/validator/duties/proposer/350000) sees your IP and requested slots and epochs. Those dates may reveal approximate activation time. Matching stays on your host. ValidatorWatch sends no validator keys, indices or logs. You trust the provider for historical coverage, committee data and attestation records. It has no role in signing or live duties.
+
+A complete schedule can replace 32 individual header reads with one request plus local confirmation of matching slots. A missing assignment in a public schedule can affect totals. Incomplete schedules or outages fall back to local header scanning. A long history can still require hundreds of thousands of requests, spaced at least two seconds apart. Expand **Log and Beacon scans** to see which public data has been used. Disabling public access preserves previously saved history and progress.
+
 
 ## Install host updates
 

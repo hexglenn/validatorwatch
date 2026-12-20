@@ -39,6 +39,7 @@ services:
       HTTP_TIMEOUT: ${HTTP_TIMEOUT:-4}
       LOG_LINES: ${LOG_LINES:-25}
       DDNS_HOSTNAME: ${DDNS_HOSTNAME:-}
+      PUBLIC_BEACON_HISTORY: ${PUBLIC_BEACON_HISTORY:-off}
       BEACON_HISTORY: ${BEACON_HISTORY:-on}
       HISTORY_PATH: /data/activity.sqlite3
       WAN_STATE_PATH: ${WAN_STATE_PATH:-/data/wan.json}

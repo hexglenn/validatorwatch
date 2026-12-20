@@ -154,6 +154,15 @@ export BIND_ADDRESS=0.0.0.0
 apply_http <<< ""
 grep -qx BIND_ADDRESS=127.0.0.1 .env
 [[ -z ${BIND_ADDRESS+x} ]]
+grep -qx PUBLIC_BEACON_HISTORY=off .env
+apply_http <<< $'n\\ny'
+grep -qx PUBLIC_BEACON_HISTORY=fallback .env
+apply_http <<< $'n\\na'
+apply_http <<< ""
+grep -qx PUBLIC_BEACON_HISTORY=accelerated .env
+apply_http <<< $'n\\nn'
+grep -qx PUBLIC_BEACON_HISTORY=off .env
+[[ $(grep -c '^PUBLIC_BEACON_HISTORY=' .env) == 1 ]]
 echo CUSTOM=keep >> .env
 apply_http <<< y
 apply_http <<< ""
