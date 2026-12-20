@@ -1,0 +1,70 @@
+import pytest
+
+from app.collectors import outlook as o
+from app.main import redacted
+
+
+def test_windows():
+    # A 24-hour window can contain either one or two committee boundaries.
+    period = 256 * 32 * 10
+    assert o.estimate(.01, period, 2, 0, 0)["day"] == "2.0%"
+    assert o.estimate(.01, period, 2, period-1, 0)["day"] == "3.9%"
+    assert o.estimate(.001, 10, 1, 0, 0)["average"] == "2.8 hours"
+    assert o.chance(.001, 7*8640) == pytest.approx(1 - .999**60480)
+
+
+def test_live_pulse_duties(monkeypatch):
+    genesis = 1700000000
+    now = genesis + 321*10
+    monkeypatch.setattr(o.time, "time", lambda: now)
+    def metrics(key_sink):
+        key_sink.add("local")
+        return {"assigned": 1}
+    monkeypatch.setattr(o.prysm, "local_statuses", metrics)
+    groups = [dict(slot=i+320, index=0, validators=[i, i+32]) for i in range(32)]
+    spec = dict(SECONDS_PER_SLOT="10", SLOTS_PER_EPOCH="32", DEPOSIT_CHAIN_ID="369",
+                EPOCHS_PER_SYNC_COMMITTEE_PERIOD="256", SYNC_COMMITTEE_SIZE="4")
+    calls = []
+    def api(path, **kw):
+        calls.append(path)
+        if path.endswith("syncing"):
+            return dict(is_syncing=False, head_slot=321)
+        if path.endswith("spec"):
+            return spec
+        if path.endswith("genesis"):
+            return dict(genesis_time=genesis)
+        if path.endswith("validators?id=local"):
+            return [dict(index=7, validator=dict(pubkey="local"), status="active_ongoing")]
+        if path.endswith("sync_committees?epoch=256"):
+            return dict(validators=[5, 7, 2, 1])
+        if path.endswith("committees?epoch=10"):
+            return groups
+        if "proposer" in path and kw["live"]:
+            start = 32*int(path.split("/")[-1])
+            return [dict(slot=i, validator_index=7 if i in (320, 322, 355) else 2)
+                    for i in range(start, start+32)]
+        raise AssertionError(path)
+    cache = {}
+    data = dict(o.collect(api, cache), checked=now)
+    value = o.display(data, {}, now)
+    assert value["network"] == "1 of 64 active validators"
+    assert value["blocks"]["next"].startswith("Slot 322 ")
+    assert value["sync"]["next"].endswith("UTC")
+    assert value["sync"]["day"] == "6.1%"
+    assert o.display(data, {}, now+10)["blocks"]["next"].startswith("Slot 355 ")
+    assert o.display(data, {}, now+151) is None
+    o.collect(api, cache)
+    assert sum("/committees?" in path for path in calls) == 1
+    snapshot = dict(host={}, network={}, chain={}, containers=dict(containers=[dict(outlook=value)]))
+    assert "outlook" not in redacted(snapshot)["containers"]["containers"][0]
+    groups.pop()
+    data = dict(o.collect(api, {}), checked=now)
+    assert "day" not in o.display(data, {}, now)["blocks"]
+    assert "next" in o.display(data, {}, now)["blocks"]
+    spec["DEPOSIT_CHAIN_ID"] = "1"
+    assert o.collect(api, {}) is None
+
+
+def test_duplicate_member():
+    with pytest.raises(ValueError):
+        o.population([dict(slot=0, index=0, validators=[1,1])], 0, 1)

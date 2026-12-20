@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__, reboot, lan
-from app.collectors import activity, backfill, recipients, verified
+from app.collectors import activity, backfill, outlook, recipients, verified
 from app.collectors.chain import collect_chain
 from app.collectors.containers import collect_containers, display_logs
 from app.collectors.host import collect_host
@@ -39,7 +39,7 @@ async def _monitor():
 
 @asynccontextmanager
 async def lifespan(app):
-    workers = []
+    workers = [asyncio.create_task(outlook.monitor(get_settings()))]
     if os.getenv("HISTORY_PATH"):
         workers.append(asyncio.create_task(_monitor()))
         # A long Docker log read must never delay serving requests or shutdown.
@@ -115,6 +115,9 @@ async def _snapshot() -> dict:
     if verified.latest:
         containers["verified"] = verified.latest
     for card in containers["containers"]:
+        if card.get("role") == "validator":
+            card["outlook"] = outlook.display(outlook.latest, card.get("prysm") or {},
+                                               int(datetime.now(timezone.utc).timestamp()))
         scan = backfill.latest.get(card.get("id"))
         if scan:
             card["log_scan"] = scan.copy()
@@ -214,6 +217,7 @@ def redacted(snapshot: dict) -> dict:
     for card in containers["containers"]:
         card.update(name=None, image=None, detail=None)
         card.get("log_scan", {}).pop("detail", None)
+        card.pop("outlook", None)
         card.pop("logs", None)
         card.pop("log_note", None)
         # Allowlist metrics so new reward or account fields stay private.

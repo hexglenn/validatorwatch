@@ -31,7 +31,7 @@ class Local:
         self.host = "::1" if parsed.hostname == "::1" else "127.0.0.1"
         self.next_call = 0
 
-    def __call__(self, path, *, missing=False):
+    def __call__(self, path, *, missing=False, live=False):
         delay = max(0, self.next_call - time.monotonic())
         if self.stop is not None:
             if self.stop.wait(delay):
@@ -61,7 +61,8 @@ class Local:
                 "v1/node/syncing", "v1/config/spec", "v1/beacon/genesis",
                 "v1/beacon/states/head/finality_checkpoints", "v1/beacon/states/head/validators",
             }
-            if not metadata and body.get("finalized") is False:
+            # Only the separate upcoming-duty reader requests provisional data.
+            if not metadata and not live and body.get("finalized") is False:
                 raise Unavailable("Beacon history is not yet finalized")
             return body["data"]
 
