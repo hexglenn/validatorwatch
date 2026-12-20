@@ -251,6 +251,28 @@ class Scan:
             self.db.execute("INSERT OR REPLACE INTO cursors VALUES(?,?)",
                             (self.scope, json.dumps(self.state)))
 
+    def cooldowns(self, now):
+        """Back off costly old-state retries, without delaying a new period."""
+        result = {}
+        for lane in ("sync", "vote"):
+            retry = self.state.get("retry_" + lane)
+            if not retry or retry["until"] <= now:
+                continue
+            if lane == "sync" and retry["period"] != self.info["end"] // self.period:
+                continue
+            result[lane] = retry
+        return result
+
+    def defer(self, lane, reason, now):
+        # Failed state reconstruction may continue inside Beacon even after
+        # our HTTP timeout. Persist the delay across batches and app restarts.
+        key = "retry_" + lane
+        previous = self.state.get(key, {})
+        delay = min(6 * 3600, previous.get("delay", 900) * 2) if previous.get("target") == self.target else 1800
+        self.state[key] = dict(until=now+delay, delay=delay, reason=reason,
+                               target=self.target, period=self.info["end"] // self.period)
+        self.save()
+
     def advance(self, kind, *, newest=False):
         """Catch up forward first, then work backwards. Track gaps explicitly."""
         first, last = self.info["start"], self.info["end"]
@@ -274,7 +296,7 @@ class Scan:
             # state is unavailable, try a later finalized state in that period.
             try:
                 row = self.api(f"v1/beacon/states/{epoch*self.size}/sync_committees")
-            except (Unavailable, TimeoutError):
+            except Unavailable:
                 later = min(self.info["end"], (index+1)*self.period-1)
                 if later <= epoch:
                     raise
@@ -502,10 +524,12 @@ def batch(path, url, stop, pace):
         latest = {"status": f"Opening history through finalized epoch {info['end']}…"}
     with closing(sqlite3.connect(path, timeout=3)) as db:
         scan = Scan(db, api, info)
-        errors = {}
+        deferred = scan.cooldowns(int(time.time()))
+        errors = {lane: retry["reason"] for lane, retry in deferred.items()}
         def publish(resting=False, pause=60):
             global latest
             latest = dict(scan.report(time.time()), errors=errors.copy(),
+                          deferred={lane: retry["until"] for lane, retry in scan.cooldowns(int(time.time())).items()},
                           checked=int(time.time()), retry_at=int(time.time())+pause if resting else None,
                           reader=(f"{api.header_count:,} header reads this batch · "
                                   f"limit {api.headers.rate}/s" if api.header_count else None),
@@ -522,6 +546,8 @@ def batch(path, url, stop, pace):
                     continue
                 try:
                     progress |= scan.first_vote() if lane == "vote" else scan.advance(lane)
+                    if scan.state.pop("retry_" + lane, None):
+                        scan.save()
                 except (Unavailable, ValueError, TypeError, KeyError, OSError, http.client.HTTPException) as exc:
                     # Only controlled error messages may reach the UI. Never
                     # include request URLs, validator keys or raw API payloads.
@@ -531,10 +557,14 @@ def batch(path, url, stop, pace):
                               "Beacon connection failed" if isinstance(exc, OSError) else
                               "Incomplete Beacon response")
                     errors[lane] = f"{reason} at {unit} {scan.target}"
-                    if lane != "vote":
+                    if lane in ("sync", "vote"):
+                        scan.defer(lane, errors[lane], int(time.time()))
+                    if lane != "vote" and not isinstance(exc, TimeoutError):
                         try:
                             if scan.advance(lane, newest=True):
                                 del errors[lane]
+                                if scan.state.pop("retry_" + lane, None):
+                                    scan.save()
                                 progress = True
                         except (Unavailable, ValueError, TypeError, KeyError, OSError, http.client.HTTPException):
                             pass

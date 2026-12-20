@@ -228,3 +228,18 @@ def test_header_checkpoints_resume_and_probe():
     assert calls.count("v1/beacon/headers/640") == 1
     assert scan.report(10000)["blocks"]["block"][2] == 19*32
     assert sum("proposer" in path for path in calls) == 8
+
+
+def test_expensive_retry_survives_restarts_but_allows_new_committee_period():
+    db = sqlite3.connect(":memory:")
+    scan = v.Scan(db, None, info())
+    scan.target = 1
+    scan.defer("sync", "Timeout", 100)
+    scan = v.Scan(db, None, info())
+    assert scan.cooldowns(101)["sync"]["until"] == 1900
+    assert not scan.cooldowns(1900)
+    scan.target = 1
+    scan.defer("sync", "Timeout", 1900)
+    assert scan.cooldowns(1901)["sync"]["until"] == 5500
+    scan.info["end"] += scan.period
+    assert not scan.cooldowns(1901)

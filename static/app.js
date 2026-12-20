@@ -100,7 +100,10 @@ function dashboard() {
       if (kind === "vote" && !this.hidden && v.vote_through) parts.push("Checked through " + this.chainDate(v.vote_through));
       if (v.errors?.[kind]) parts.push(v.errors[kind]);
       else parts.push(p.label);
-      if (v.retry_at && p.state !== "complete") {
+      if (v.deferred?.[kind]) {
+        const minutes = Math.ceil((v.deferred[kind] - this.hostSeconds()) / 60);
+        parts.push(minutes > 0 ? "Cooling down · retry in ~" + minutes + " min" : "Retry next batch");
+      } else if (v.retry_at && p.state !== "complete") {
         const left = v.retry_at - this.hostSeconds();
         parts.push(left > 0 ? "Next check in " + left + "s" : "Checking Beacon…");
       } else if (p.state === "retry") parts.push("Retry next batch");
