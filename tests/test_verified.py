@@ -243,3 +243,71 @@ def test_expensive_retry_survives_restarts_but_allows_new_committee_period():
     assert scan.cooldowns(1901)["sync"]["until"] == 5500
     scan.info["end"] += scan.period
     assert not scan.cooldowns(1901)
+
+
+def test_public_history_fills_gaps_and_resumes():
+    from threading import Event
+    db = sqlite3.connect(":memory:")
+    chain = dict(info(), root="chain", seats=2)
+    def local(path, **kwargs):
+        raise v.Unavailable("pruned")
+    old = v.Scan(db, local, chain)
+    old.defer("sync", "pruned", 1)
+    public = v.Public(Event(), "fallback")
+    calls = []
+    def read(path, missing=False):
+        calls.append(path)
+        return {
+            "v1/beacon/genesis": dict(genesis_validators_root="chain", genesis_time="1000"),
+            "v1/beacon/states/4/sync_committees": dict(validators=["7","8"]),
+            "v1/beacon/blocks/5/attestations": [dict(data=dict(slot="4", index="0"), aggregation_bits="0x05")],
+            "v1/beacon/states/4/committees?epoch=2": [dict(slot="4", index="0", validators=["7","8"])],
+        }[path]
+    public.read = read
+    scan = v.Scan(db, local, chain, public)
+    assert not scan.cooldowns(2)
+    assert scan.advance("sync") and scan.first_vote()
+    assert scan.report(1100)["sync"]["committee"][-1] == 1
+    assert scan.report(1100)["first_inclusion"] == 1050
+    again = v.Scan(db, local, chain)
+    assert not again.advance("sync") and not again.first_vote()
+    assert "off | Used for" in again.report(1100)["public_history"]
+    assert len(calls) == 4
+
+
+def test_public_schedule_filters_candidates_but_checks_local_headers():
+    from threading import Event
+    calls = []
+    def local(path, **kwargs):
+        if "proposer" in path:
+            return None
+        calls.append(path)
+        return block(int(path.split("/")[-1]))
+    public = v.Public(Event(), "accelerated")
+    public.network = ("chain", 1000)
+    public.read = lambda path, missing: [dict(slot=6, validator_index=7), dict(slot=7, validator_index=9)]
+    scan = v.Scan(sqlite3.connect(":memory:"), local, dict(info(), root="chain"), public)
+    assert scan.proposals(3) == [("block", 6, 1)]
+    assert calls == ["v1/beacon/headers/6"]
+    for rows in ([], [dict(slot=6,validator_index=9)]*2):
+        public.read = lambda path, missing: rows
+        assert len(scan.proposals(3)) == 2
+    public.retry = float("inf")
+    assert len(scan.proposals(3)) == 2
+
+
+def test_public_path_allowlist_and_wrong_chain():
+    from threading import Event
+    public = v.Public(Event(), "fallback")
+    public.expected = ("chain", 1000)
+    calls = []
+    def read(path):
+        calls.append(path)
+        return dict(genesis_validators_root="wrong", genesis_time=1000)
+    public.read = read
+    for path in ("v1/beacon/states/head/validators?id=7", "v1/beacon/headers/1?id=7",
+                 "v1/beacon/states/4/sync_committees"):
+        with pytest.raises(v.Unavailable):
+            public(path)
+    assert calls == ["v1/beacon/genesis"]
+    assert public.retry > 0

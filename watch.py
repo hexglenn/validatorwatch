@@ -166,6 +166,8 @@ def sections(data, private):
         def date(stamp):
             return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(stamp)) if stamp else "-"
         rows = []
+        if verified.get("public_history"):
+            rows.append((verified["public_history"], ""))
         if verified.get("status"):
             rows.append((verified["status"], ""))
         else:

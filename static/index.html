@@ -195,6 +195,7 @@
               </div>
             </template>
             <div class="scan-progress" x-show="data?.containers?.verified">
+              <p class="hint" x-show="verified().public_history" x-text="verified().public_history"></p>
               <p class="hint" x-show="verified().status" x-text="verified().status ? 'Beacon history · ' + verified().status : ''"></p>
               <template x-for="kind in ['blocks','sync','vote']" :key="kind">
                 <div x-show="verified().progress?.[kind] && (kind !== 'vote' || verified().progress?.vote?.state !== 'complete')">

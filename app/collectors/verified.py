@@ -1,10 +1,11 @@
-"""Incremental, local-only finalized Beacon history. No Docker log dependency."""
+"""Incremental, local-first finalized Beacon history. No Docker log dependency."""
 import asyncio
 from collections import deque
 import hashlib
 import http.client
 import json
 import os
+import re
 import sqlite3
 import time
 from contextlib import closing
@@ -20,6 +21,73 @@ latest = {}
 
 class Unavailable(Exception):
     pass
+
+
+READ_ERRORS = (Unavailable, ValueError, TypeError, KeyError, OSError, http.client.HTTPException)
+
+
+class Public:
+    """Opt-in, fixed destination. Only whole network datasets may leave the host."""
+    allowed = re.compile(
+        r"v1/(?:validator/duties/proposer/[0-9]+|beacon/(?:blocks/[0-9]+/attestations|"
+        r"headers/(?:[0-9]+|0x[a-fA-F0-9]{64})|states/[0-9]+/(?:sync_committees|committees\?epoch=[0-9]+)))"
+    )
+
+    def __init__(self, stop, mode):
+        self.stop, self.mode = stop, mode
+        self.next_read = self.retry = 0
+        self.network = None
+        self.expected = None
+
+    def read(self, path, missing=False):
+        if self.stop.wait(max(0, self.next_read-time.monotonic())):
+            raise Unavailable("History stopped")
+        self.next_read = time.monotonic()+2
+        with closing(http.client.HTTPSConnection("rpc-beacon.pulsechain.com", timeout=10)) as conn:
+            conn.request("GET", "/eth/"+path, headers={"Accept": "application/json"})
+            r = conn.getresponse()
+            if missing and r.status == 404:
+                return None
+            if r.status != 200:
+                retry = r.getheader("Retry-After", "")
+                if retry.isdigit() and len(retry) <= 9:
+                    self.retry = time.monotonic()+int(retry)
+                raise Unavailable(f"Public Beacon HTTP {r.status}")
+            limit = 8*1024*1024
+            raw = r.read(limit+1)
+            if len(raw) > limit:
+                raise Unavailable("Public response too large")
+            body = json.loads(raw)
+            if not isinstance(body, dict) or body.get("data") is None:
+                raise Unavailable("Incomplete public response")
+            if path != "v1/beacon/genesis":
+                # Proposer schedules omit finality. Only query epochs already
+                # finalized locally and confirm matching proposals locally.
+                schedule = path.startswith("v1/validator/")
+                if (body.get("execution_optimistic") is not False
+                        or body.get("finalized", schedule) is not True):
+                    raise Unavailable("Unconfirmed public history")
+            return body["data"]
+
+    def __call__(self, path, *, missing=False):
+        if (not self.expected or not self.allowed.fullmatch(path) or time.monotonic() < self.retry
+                or (path.startswith("v1/validator/") and self.mode != "accelerated")):
+            raise Unavailable("Public history unavailable")
+        try:
+            if self.network != self.expected:
+                g = self.read("v1/beacon/genesis")
+                if (g["genesis_validators_root"], int(g["genesis_time"])) != self.expected:
+                    raise Unavailable("Public Beacon network mismatch")
+                self.network = self.expected
+            data = self.read(path, missing)
+            if data is not None:
+                obj = "/headers/" in path or path.endswith("/sync_committees")
+                if not isinstance(data, dict if obj else list):
+                    raise Unavailable("Invalid public history")
+            return data
+        except READ_ERRORS:
+            self.retry = max(self.retry, time.monotonic()+300)
+            raise
 
 
 class HeaderPace:
@@ -171,7 +239,8 @@ def identify(api):
     if not active:
         raise Unavailable("No finalized activation found")
     scope = hashlib.sha256(json.dumps([genesis["genesis_validators_root"], sorted(active)]).encode()).hexdigest()
-    return dict(scope=scope, indices=set(active), start=min(active.values()), end=finalized-1,
+    return dict(root=genesis["genesis_validators_root"], seats=int(spec.get("SYNC_COMMITTEE_SIZE", 512)),
+                scope=scope, indices=set(active), start=min(active.values()), end=finalized-1,
                 genesis=int(genesis["genesis_time"]), seconds=int(spec["SECONDS_PER_SLOT"]),
                 size=int(spec["SLOTS_PER_EPOCH"]), period=int(spec["EPOCHS_PER_SYNC_COMMITTEE_PERIOD"]),
                 fork=int(spec["ALTAIR_FORK_EPOCH"]))
@@ -227,7 +296,7 @@ def included(att, committees, indices):
 
 class Scan:
     """Persist checked ranges and local events atomically. Gaps stay unknown."""
-    def __init__(self, db, api, info):
+    def __init__(self, db, api, info, public=None):
         self.db, self.api, self.info = db, api, info
         self.scope = info["scope"]
         self.size, self.period = info["size"], info["period"]
@@ -240,6 +309,46 @@ class Scan:
                    " PRIMARY KEY(scope,kind,slot))")
         row = db.execute("SELECT state FROM cursors WHERE scope=?", (self.scope,)).fetchone()
         self.state = json.loads(row[0]) if row else {}
+
+        self.public = public
+        self.local_gaps = set()
+        if public:
+            public.expected = (info["root"], info["genesis"])
+        if bool(public) != self.state.get("public_enabled", False):
+            self.state["public_enabled"] = bool(public)
+            for lane in ("sync", "vote"):
+                self.state.pop("retry_"+lane, None)
+            self.save()
+
+    def fallback(self, label, lookup):
+        # Avoid repeatedly forcing state reconstruction on a pruned node.
+        # Retry local access on the next batch or when public reads pause.
+        if label not in self.local_gaps or self.public.retry > time.monotonic():
+            try:
+                return lookup(self.api)
+            except READ_ERRORS:
+                if not self.public:
+                    raise
+                self.local_gaps.add(label)
+        result = lookup(self.public)
+        self.state.setdefault("sources", {})[label] = True
+        return result
+
+    def membership(self, api, epoch, index):
+        try:
+            row = api(f"v1/beacon/states/{epoch*self.size}/sync_committees")
+        except Unavailable:
+            later = min(self.info["end"], (index+1)*self.period-1)
+            if later <= epoch or api is self.public:
+                raise
+            row = api(f"v1/beacon/states/{later*self.size}/sync_committees")
+        seats = row["validators"]
+        if api is self.public and (not isinstance(seats, list) or len(seats) != self.info["seats"]):
+            raise Unavailable("Incomplete public committee")
+        members = set(map(int, seats))
+        if not members or min(members) < 0:
+            raise Unavailable("Committee unavailable")
+        return len(self.ids & members)
 
     def stamp(self, slot):
         return self.info["genesis"] + slot*self.info["seconds"]
@@ -294,17 +403,7 @@ class Scan:
             epoch = max(index*self.period, self.info["fork"], self.info["start"])
             # The membership is fixed throughout a period. If the boundary
             # state is unavailable, try a later finalized state in that period.
-            try:
-                row = self.api(f"v1/beacon/states/{epoch*self.size}/sync_committees")
-            except Unavailable:
-                later = min(self.info["end"], (index+1)*self.period-1)
-                if later <= epoch:
-                    raise
-                row = self.api(f"v1/beacon/states/{later*self.size}/sync_committees")
-            members = set(map(int, row["validators"]))
-            if not members:
-                raise Unavailable("Committee unavailable")
-            count = len(self.ids & members)
+            count = self.fallback("sync committees", lambda api: self.membership(api, epoch, index))
             events = [("committee", epoch*self.size, count)] if count else []
         else:
             events = self.proposals(index)
@@ -337,6 +436,18 @@ class Scan:
                 self.unavailable_duties = 0
             else:
                 self.unavailable_duties = min(self.unavailable_duties + 1, 3)
+        if (assigned is None and self.public and self.public.mode == "accelerated"
+                and "slot_" + str(epoch) not in self.state):
+            try:
+                rows = self.public(f"v1/validator/duties/proposer/{epoch}")
+                schedule = {int(r["slot"]): int(r["validator_index"]) for r in rows}
+                expected = set(range(max(1, epoch*self.size), (epoch+1)*self.size))
+                if len(rows) == len(expected) and schedule.keys() == expected and all(
+                        v >= 0 for v in schedule.values()):
+                    assigned = schedule
+                    self.state.setdefault("sources", {})["proposal schedules"] = True
+            except READ_ERRORS:
+                pass  # Keep the incremental local header reader available.
         events = []
         if assigned is None:
             # Older clients may retain finalized blocks but not past assignments.
@@ -379,36 +490,50 @@ class Scan:
         if slot >= (self.info["end"]+1)*self.size:
             return False
         self.target = slot
-        try:
-            rows = self.api(f"v2/beacon/blocks/{slot}/attestations", missing=True)
-        except (Unavailable, TimeoutError):
-            rows = None
-        if rows is None:
-            rows = self.api(f"v1/beacon/blocks/{slot}/attestations", missing=True)
-        if rows is None:
-            if header(self.api, slot) is not None:
-                raise Unavailable("Historical attestations unavailable")
-            rows = []
-        for att in rows:
-            duty = int(att["data"]["slot"])
-            if duty < start:
-                continue
-            epoch = duty//self.size
-            if epoch not in self.committees:
-                groups = self.api(f"v1/beacon/states/{epoch*self.size}/committees?epoch={epoch}")
-                self.committees[epoch] = {(int(g["slot"]), int(g["index"])): list(map(int,g["validators"]))
-                                          for g in groups}
-                if len(self.committees) > 3:
-                    self.committees.pop(next(iter(self.committees)))
-            if included(att, self.committees[epoch], self.ids):
-                self.state["included"] = slot
-                break
+        if self.fallback("attestations", lambda api: self.vote_at(api, slot, start)):
+            self.state["included"] = slot
         self.state["next_vote"] = slot+1
         self.save()
         return True
 
+    def vote_at(self, api, slot, start):
+        try:
+            rows = None if api is self.public else api(f"v2/beacon/blocks/{slot}/attestations", missing=True)
+        except (Unavailable, TimeoutError):
+            rows = None
+        if rows is None:
+            rows = api(f"v1/beacon/blocks/{slot}/attestations", missing=True)
+        if rows is None:
+            if header(api, slot) is not None:
+                raise Unavailable("Historical attestations unavailable")
+            rows = []
+        for att in rows:
+            duty = int(att["data"]["slot"])
+            if duty >= slot:
+                raise Unavailable("Invalid attestation slot")
+            if duty < start:
+                continue
+            epoch = duty//self.size
+            key = (api is self.public, epoch)
+            if key not in self.committees:
+                groups = api(f"v1/beacon/states/{epoch*self.size}/committees?epoch={epoch}")
+                self.committees[key] = {(int(g["slot"]), int(g["index"])): list(map(int,g["validators"]))
+                                          for g in groups}
+                if len(self.committees) > 3:
+                    self.committees.pop(next(iter(self.committees)))
+            if included(att, self.committees[key], self.ids):
+                return True
+        return False
+
     def report(self, now):
         result = dict(activation=self.stamp(self.info["start"]*self.size))
+        if self.public or self.state.get("sources"):
+            mode = self.public.mode if self.public else "off"
+            if self.public and self.public.retry > time.monotonic():
+                mode += " (temporarily paused)"
+            result["public_history"] = "Public Beacon " + mode
+            if self.state.get("sources"):
+                result["public_history"] += " | Used for " + ", ".join(self.state["sources"])
         if "next_vote" in self.state:
             result["vote_through"] = self.stamp(self.state["next_vote"]-1)
         if "included" in self.state:
@@ -515,7 +640,7 @@ class Pace:
         return result
 
 
-def batch(path, url, stop, pace):
+def batch(path, url, stop, pace, public=None):
     """All network work is off the request path. Pause each unavailable lane independently."""
     global latest
     api = Local(url, stop)
@@ -523,7 +648,7 @@ def batch(path, url, stop, pace):
     if latest.get("status"):
         latest = {"status": f"Opening history through finalized epoch {info['end']}…"}
     with closing(sqlite3.connect(path, timeout=3)) as db:
-        scan = Scan(db, api, info)
+        scan = Scan(db, api, info, public)
         deferred = scan.cooldowns(int(time.time()))
         errors = {lane: retry["reason"] for lane, retry in deferred.items()}
         def publish(resting=False, pause=60):
@@ -586,12 +711,14 @@ async def monitor(settings):
     path = os.environ["HISTORY_PATH"] + ".beacon"
     stop = threading.Event()
     pace = Pace()
+    mode = os.getenv("PUBLIC_BEACON_HISTORY")
+    public = Public(stop, mode) if mode in ("fallback", "accelerated") else None
     latest = {"status": "Connecting to local Beacon node…"}
     try:
         while True:
             delay = 60
             try:
-                delay = await asyncio.to_thread(batch, path, settings.beacon_api, stop, pace)
+                delay = await asyncio.to_thread(batch, path, settings.beacon_api, stop, pace, public)
             except Unavailable as exc:
                 latest = {"status": f"{exc} · retry in 60 seconds"}
             except Exception:
