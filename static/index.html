@@ -182,7 +182,7 @@
             <div class="scan-progress">
               <progress x-show="['scanning', 'saving'].includes(client.log_scan.state)" aria-label="Reading validator logs"></progress>
               <p class="hint">
-                <strong :class="{'level-ok': client.log_scan.state === 'complete', 'level-warn': client.log_scan.state === 'error'}" x-text="client.log_scan.label"></strong>
+                <strong :class="{'scan-complete': client.log_scan.state === 'complete', 'level-warn': client.log_scan.state === 'error'}" x-text="client.log_scan.label"></strong>
                 <span x-show="!hidden" x-text="hidden ? '' : client.log_scan.detail"></span>
               </p>
             </div>

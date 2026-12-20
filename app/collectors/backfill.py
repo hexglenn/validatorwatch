@@ -15,12 +15,15 @@ from app.config import get_settings
 latest = {}
 
 
-def report(client, state, count, size, stamp):
+def report(client, state, count, size, stamp, first=None):
     label = {"scanning": "Scanning logs...", "saving": "Saving log history...",
              "complete": "Log scan complete"}[state]
     detail = f"{count:,} lines | {size / 1048576:,.2f} MiB"
-    if stamp:
-        detail += time.strftime(" | Through %Y-%m-%d %H:%M:%S UTC", time.gmtime(stamp))
+    if first and stamp and first < stamp:
+        detail += time.strftime(" | %Y-%m-%d %H:%M:%S", time.gmtime(first))
+        detail += time.strftime(" to %Y-%m-%d %H:%M:%S UTC", time.gmtime(stamp))
+    elif first or stamp:
+        detail += time.strftime(" | %Y-%m-%d %H:%M:%S UTC", time.gmtime(first or stamp))
     latest[client] = dict(state=state, label=label, detail=detail)
 
 
@@ -30,20 +33,22 @@ def paced_lines(stream, client=None):
     # Thread CPU includes parsing by the caller but excludes other dashboard work.
     wall, cpu = time.monotonic(), time.thread_time()
     count = total = size = 0
-    last = None
+    first = last = None
     for index, chunk in enumerate(stream, 1):
         size += len(chunk)
         total += len(chunk)
         lines = chunk.decode(errors="replace").splitlines()
         count += len(lines)
         if lines:
+            if client and first is None:
+                first = next((stamp for line in lines if (stamp := prysm.log_time(line))), None)
             last = lines[-1]
         yield from lines
         if size < 65536 and index % 256:
             continue
         # Sample one timestamp per batch, without reparsing every log entry.
         if client:
-            report(client, "scanning", count, total, prysm.log_time(last) if last else None)
+            report(client, "scanning", count, total, prysm.log_time(last) if last else None, first)
         elapsed = time.monotonic() - wall
         budget = max(size / (2 * 1024 * 1024), (time.thread_time() - cpu) / 0.10)
         if budget > elapsed:
@@ -52,7 +57,7 @@ def paced_lines(stream, client=None):
         wall, cpu = time.monotonic(), time.thread_time()
         size = 0
     if client:
-        report(client, "saving", count, total, prysm.log_time(last) if last else None)
+        report(client, "saving", count, total, prysm.log_time(last) if last else None, first)
 
 
 def import_container(container, client, path):

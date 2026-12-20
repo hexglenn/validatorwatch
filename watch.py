@@ -113,7 +113,7 @@ def sections(data, private):
         rows = [(label, "bold")]
         scan = card.get("log_scan")
         if scan:
-            tone = {"complete": "ok", "error": "warn"}.get(scan["state"], "accent")
+            tone = {"complete": "", "error": "warn"}.get(scan["state"], "accent")
             rows.append((scan["label"], tone))
             if not private and scan.get("detail"):
                 rows.append((scan["detail"], ""))

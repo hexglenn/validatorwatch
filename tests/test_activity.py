@@ -164,7 +164,7 @@ def test_background_log_import(tmp_path):
             yield b"2025-01-01T00:00:00Z Submitted new block slot=2\n"
             if self.fail:
                 raise OSError("interrupted")
-            yield b"2025-01-01T00:00:00Z Submitted new attestations slot=1\n"
+            yield b"2025-01-01T00:00:01Z Submitted new attestations slot=1\n"
 
     container, calls = Validator(), []
     path = tmp_path / "history.db"
@@ -183,12 +183,13 @@ def test_background_log_import(tmp_path):
     import_container(container, "validator", path)
     assert latest["validator"]["state"] == "complete"
     assert "2 lines" in latest["validator"]["detail"]
+    assert "2025-01-01 00:00:00 to 2025-01-01 00:00:01 UTC" in latest["validator"]["detail"]
     assert ["since" in call for call in calls] == [False, False, True, False]
     assert all(call["stream"] and not call["follow"] and call["timestamps"] for call in calls)
     db = sqlite3.connect(path)
     try:
         assert db.execute("SELECT count(*) FROM observations WHERE kind='submitted'").fetchone() == (1,)
-        assert db.execute("SELECT seen FROM observations WHERE kind='first_submission'").fetchone() == (1735689600,)
+        assert db.execute("SELECT seen FROM observations WHERE kind='first_submission'").fetchone() == (1735689601,)
     finally:
         db.close()
 
