@@ -180,25 +180,28 @@
       <template x-for="client in clients()" :key="'history-' + client.id">
         <div>
           <p class="hint" x-show="clients().length > 1" x-text="client.title"></p>
-          <template x-if="client.log_scan">
-            <div class="scan-progress">
-              <progress x-show="['scanning', 'saving'].includes(client.log_scan.state)" aria-label="Reading validator logs"></progress>
-              <p class="hint">
-                <strong :class="{'scan-complete': client.log_scan.state === 'complete', 'level-warn': client.log_scan.state === 'error'}" x-text="client.log_scan.label"></strong>
-                <span x-show="!hidden" x-text="hidden ? '' : client.log_scan.detail"></span>
-              </p>
-            </div>
-          </template>
-          <div class="scan-progress" x-show="data?.containers?.verified">
-            <p class="hint" x-show="verified().status" x-text="verified().status ? 'Beacon history · ' + verified().status : ''"></p>
-            <template x-for="kind in ['blocks','sync','vote']" :key="kind">
-              <div x-show="verified().progress?.[kind] && (kind !== 'vote' || verified().progress?.vote?.state !== 'complete')">
-                <p class="hint" x-text="beaconLine(kind)"></p>
-                <progress x-show="kind !== 'vote' && verified().progress?.[kind]?.state !== 'complete'" max="100" :value="verified().progress?.[kind]?.percent || 0" :aria-label="kind + ' history checked'"></progress>
+          <details class="scan-details" x-show="client.log_scan || data?.containers?.verified">
+            <summary>Log and Beacon scans</summary>
+            <template x-if="client.log_scan">
+              <div class="scan-progress">
+                <progress x-show="['scanning', 'saving'].includes(client.log_scan.state)" aria-label="Reading validator logs"></progress>
+                <p class="hint">
+                  <strong :class="{'scan-complete': client.log_scan.state === 'complete', 'level-warn': client.log_scan.state === 'error'}" x-text="client.log_scan.label"></strong>
+                  <span x-show="!hidden" x-text="hidden ? '' : client.log_scan.detail"></span>
+                </p>
               </div>
             </template>
-          </div>
-          <p class="hint">Local observations and finalized counts can overlap. Beacon totals cover only the history checked for current keys.</p>
+            <div class="scan-progress" x-show="data?.containers?.verified">
+              <p class="hint" x-show="verified().status" x-text="verified().status ? 'Beacon history · ' + verified().status : ''"></p>
+              <template x-for="kind in ['blocks','sync','vote']" :key="kind">
+                <div x-show="verified().progress?.[kind] && (kind !== 'vote' || verified().progress?.vote?.state !== 'complete')">
+                  <p class="hint" x-text="beaconLine(kind)"></p>
+                  <progress x-show="kind !== 'vote' && verified().progress?.[kind]?.state !== 'complete'" max="100" :value="verified().progress?.[kind]?.percent || 0" :aria-label="kind + ' history checked'"></progress>
+                </div>
+              </template>
+            </div>
+            <p class="hint">Local observations and finalized counts can overlap. Beacon totals cover only the history checked for current keys.</p>
+          </details>
           <div class="cards">
             <article class="card" :data-level="client.prysm?.attestation?.level || 'unknown'">
               <p class="label">Missed attestations · 24h</p>
@@ -253,8 +256,8 @@
             <div class="cards">
               <article class="card">
                 <p class="label">Attestations</p>
-                <p class="figure" x-text="client.outlook?.attest?.count ?? '—'"></p>
-                <p class="hint" x-text="client.outlook?.attest?.count ? 'Scheduled in epoch ' + client.outlook.attest.epoch : 'Waiting for the current schedule'"></p>
+                <p class="figure" style="font-variant-numeric: tabular-nums" x-text="voteCountdown(client)"></p>
+                <p class="hint" x-text="client.outlook?.attest?.count ? client.outlook.attest.count + ' scheduled in epoch ' + client.outlook.attest.epoch : 'Waiting for the current schedule'"></p>
                 <div class="reading"><span>Next slot</span><strong x-text="nextVote(client)?.slot ?? '—'"></strong></div>
                 <div class="reading"><span>Attesters in slot</span><strong x-text="nextVote(client)?.count ?? '—'"></strong></div>
                 <p class="hint" x-text="'Last submission · ' + attestationAge(client.prysm?.last_attestation)"></p>

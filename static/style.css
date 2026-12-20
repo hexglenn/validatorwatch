@@ -401,6 +401,8 @@ body.page.down :is(.banner, .card, .strip) {
 .verified .cards { margin-top: .8rem; }
 .verified .label:not(:first-child) { margin-top: 1rem; }
 
+.scan-details { margin: .5rem 0 1rem; }
+.scan-details summary { cursor: pointer; color: var(--text); font-size: .85rem; }
 .scan-progress { margin: .8rem 0; font-variant-numeric: tabular-nums; }
 .scan-progress .scan-complete { color: var(--text); font-weight: 400; }
 .scan-progress progress { display: block; width: 100%; height: .6rem; accent-color: var(--ok); }

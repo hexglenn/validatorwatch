@@ -77,18 +77,23 @@ function dashboard() {
       const now = this.hostSeconds();
       return client.outlook?.attest?.slots?.find(s => s.at > now);
     },
+    voteCountdown(client) {
+      const vote = this.nextVote(client);
+      if (!vote) return "—";
+      const left = vote.at - this.hostSeconds();
+      return Math.floor(left/60) + "m " + String(left%60).padStart(2, "0") + "s";
+    },
     voteTime(client) {
       const vote = this.nextVote(client);
       if (!vote) return "Waiting for the next published slot";
-      const left = vote.at - this.hostSeconds();
-      return "Slot " + vote.slot + " · " + new Date(vote.at*1000).toISOString().slice(11,19) +
-        " UTC · in " + Math.floor(left/60) + "m " + left%60 + "s";
+      return "Next slot starts at " + new Date(vote.at*1000).toISOString().slice(11,19) + " UTC";
     },
     beaconLine(kind) {
       const v = this.verified(), p = v.progress?.[kind], section = v[kind];
       if (!p) return "";
       const parts = [{blocks:"Beacon blocks", sync:"Beacon committees", vote:"First inclusion"}[kind]];
       if (section) parts.push(this.coverage(section));
+      if (kind === "blocks" && v.reader) parts.push(v.reader);
       if (!this.hidden && p.done != null && p.total > 0 && p.state !== "complete")
         parts.push(p.done.toLocaleString() + (kind === "blocks" ? " epochs checked" : " periods checked"));
       if (section?.gaps) parts.push("Older results included · gaps remain");
