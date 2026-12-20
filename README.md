@@ -9,11 +9,14 @@ ValidatorWatch monitors one PulseChain validator host, its clients and their dut
 
 **Use at your own risk.** Blocking inbound connections to both dashboard ports on every external interface prevents direct remote access through those ports. Local users, software on the host and any configured proxies or tunnels may still reach the dashboard. Verify your network settings before relying on them. You are responsible for protecting your validator, signing keys and host.
 
+> [!TIP]
+> **Prefer least privilege?** Choose [basic monitoring without Docker access](#basic-monitoring-without-docker-access) if you only need system health and reachable client APIs. It runs as a regular Linux user without sudo, Docker group membership or host controls. The [full Compose installation](#full-monitoring-with-docker) adds container and validator log data and has root-equivalent Docker access even with host controls disabled.
+
 ## Before you install
 
 1. **Isolate the validator.** Use [network segmentation](https://www.cisa.gov/sites/default/files/2023-01/layering-network-security-segmentation_infographic_508_0.pdf) to put it on a dedicated network or VLAN. Block access from everyday PCs, guest Wi-Fi and Internet of Things (IoT) devices such as cameras and smart TVs. Enforce separation with firewall rules between networks. Allow management traffic only from a trusted admin device.
 2. **Start with local access.** The installer normally binds HTTP to all IPv4 interfaces. Devices on the LAN may reach it even with no router port forwarding. The example below limits HTTP to this host before the first start. For remote access, use [SSH forwarding](#local-or-ssh-access).
-3. **Keep host controls disabled unless needed.** If enabled, Start, Install updates and Restart host can affect validator uptime. Protect the reusable confirmation code like a password. Review the source before installing or updating because ValidatorWatch has privileged [Docker and host filesystem access](docs/TECHNICAL.md#security).
+3. **Keep host controls disabled unless needed.** If enabled, Start, Install updates and Restart host can affect validator uptime. Protect the reusable confirmation code like a password. Review the source before installing or updating because the full Compose setup has privileged [Docker and host filesystem access](docs/TECHNICAL.md#security).
 
 | Dashboard port | Who can use it | Recommended setup |
 | --- | --- | --- |
@@ -27,6 +30,29 @@ ValidatorWatch monitors one PulseChain validator host, its clients and their dut
 *Sample data with optional host controls enabled.*
 
 ## Install
+
+Choose one setup. Starting a second copy does not secure or stop an existing installation.
+
+### Basic monitoring without Docker access
+
+**Recommended for security-conscious users who can accept fewer readings.** Use a dedicated, unprivileged Linux account with no sudo rights, Docker socket access, access to signing keys or access to privileged client sockets. Use a fresh checkout and a new virtual environment. This option needs Git, Python 3.12 and venv support. Skip `install.sh` and the host helper.
+
+```bash
+git clone https://github.com/hexglenn/validatorwatch ~/validatorwatch &&
+cd ~/validatorwatch &&
+python3.12 -m venv .venv &&
+sed '/^docker==/d' requirements.txt > .venv/monitor-requirements.txt &&
+.venv/bin/python -m pip install -r .venv/monitor-requirements.txt &&
+BIND_ADDRESS=127.0.0.1 PORT=8090 WAN_STATE_PATH="$PWD/wan.json" .venv/bin/python -m app
+```
+
+Open `http://127.0.0.1:8090` locally or use [SSH forwarding](#local-or-ssh-access). Leave the process running. Press **Ctrl+C** to stop. To start again from the checkout, repeat the last line. This direct Python launch reads shell environment variables and does not load Compose’s `.env`.
+
+- **Available** — CPU, memory, accessible disks, network readings, readable update and reboot indicators, and reachable local geth, Beacon and MEV-Boost HTTP checks.
+- **Unavailable in this setup** — Docker status and logs, log-based validator counts and rewards, fee recipient discovery, persistent history and host actions. Unknown container cards and a missing Docker module message are expected. Keep the account outside the Docker group.
+- **Terminal only** — From another session, run `python3 ~/validatorwatch/watch.py --private`. The viewer requires a running dashboard API. It needs no Docker access and does not change the backend’s privileges.
+
+### Full monitoring with Docker
 
 For a fresh local-only installation, run these commands on the validator host. Leave direct LAN HTTPS disabled if prompted.
 

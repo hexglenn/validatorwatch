@@ -251,6 +251,8 @@ Disk alerts use the host mount, not the container's own writable layer. If `/` i
 
 ## Security
 
+For an unprivileged backend, see [basic monitoring without Docker access](../README.md#basic-monitoring-without-docker-access). The dedicated account and OS permissions provide isolation. Omitting the Python Docker SDK alone does not revoke an account’s existing access. The standard Compose and Kubernetes examples both run as root.
+
 **Never expose HTTP 8090, HTTPS 8091 or a custom dashboard port to the internet.** Keep validator peer traffic separate. No dashboard access is needed for other validators to communicate with your node.
 
 - Use a dedicated validator network or VLAN. Deny management connections from general-purpose PCs, guests and IoT devices. Permit only a trusted admin device. A VLAN needs routing and firewall rules to isolate it. Check VPN routes and source NAT too.
