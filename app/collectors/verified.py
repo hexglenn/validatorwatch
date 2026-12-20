@@ -53,8 +53,16 @@ class Local:
             if len(raw) > limit:
                 raise Unavailable("Response too large")
             body = json.loads(raw)
-            if body.get("execution_optimistic") or body.get("finalized") is False and "states/head/" not in path:
-                raise Unavailable("Waiting for finality")
+            # Head metadata describes the current node and roster. Only historical
+            # evidence must carry no negative finality flag. Never trust optimism.
+            if body.get("execution_optimistic"):
+                raise Unavailable("Beacon response is optimistic")
+            metadata = path.partition("?")[0] in {
+                "v1/node/syncing", "v1/config/spec", "v1/beacon/genesis",
+                "v1/beacon/states/head/finality_checkpoints", "v1/beacon/states/head/validators",
+            }
+            if not metadata and body.get("finalized") is False:
+                raise Unavailable("Beacon history is not yet finalized")
             return body["data"]
 
 
@@ -69,12 +77,16 @@ def identify(api):
     spec = api("v1/config/spec")
     genesis = api("v1/beacon/genesis")
     finalized = int(api("v1/beacon/states/head/finality_checkpoints")["finalized"]["epoch"])
+    if finalized <= 0:
+        raise Unavailable("No finalized checkpoint yet")
     # The checkpoint is the boundary, not the end of its epoch.
     active = {}
     ordered = sorted(keys)
     for i in range(0, len(ordered), 32):
         batch = ordered[i:i+32]
-        rows = api("v1/beacon/states/finalized/validators?id=" + "&id=".join(batch))
+        # Use head only to resolve public keys to stable indices. Some clients
+        # flag the checkpoint roster as unfinalized. Do not count head duties.
+        rows = api("v1/beacon/states/head/validators?id=" + "&id=".join(batch))
         for row in rows:
             validator = row["validator"]
             if validator["pubkey"].lower() not in batch:
@@ -83,7 +95,7 @@ def identify(api):
             if epoch < finalized:
                 active[int(row["index"])] = epoch
     if len(active) < metrics["assigned"]:
-        raise Unavailable("Waiting for all active keys in finalized state")
+        raise Unavailable("Waiting for all active keys to reach the finalized checkpoint")
     if not active:
         raise Unavailable("No finalized activation found")
     scope = hashlib.sha256(json.dumps([genesis["genesis_validators_root"], sorted(active)]).encode()).hexdigest()
@@ -350,8 +362,11 @@ class Pace:
 
 def batch(path, url, stop, pace):
     """All network work is off the request path. Pause each unavailable lane independently."""
+    global latest
     api = Local(url, stop)
     info = identify(api)
+    if latest.get("status"):
+        latest = {"status": f"Opening history through finalized epoch {info['end']}…"}
     with closing(sqlite3.connect(path, timeout=3)) as db:
         scan = Scan(db, api, info)
         errors = {}
@@ -395,7 +410,7 @@ async def monitor(settings):
             try:
                 await asyncio.to_thread(batch, path, settings.beacon_api, stop, pace)
             except Unavailable as exc:
-                latest = {"status": str(exc)}
+                latest = {"status": f"{exc} · retry in 60 seconds"}
             except Exception:
                 # Keep endpoint URLs and validator identifiers out of errors.
                 latest = {"status": "Local Beacon history unavailable · will retry"}

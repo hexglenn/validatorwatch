@@ -104,7 +104,7 @@ def test_identify_uses_local_roster_and_finalized_boundary(monkeypatch):
                                EPOCHS_PER_SYNC_COMMITTEE_PERIOD="256", ALTAIR_FORK_EPOCH="0"),
         "v1/beacon/genesis": dict(genesis_time="1000", genesis_validators_root="network"),
         "v1/beacon/states/head/finality_checkpoints": {"finalized":{"epoch":"25"}},
-        "v1/beacon/states/finalized/validators?id=" + "&id=".join(keys): [
+        "v1/beacon/states/head/validators?id=" + "&id=".join(keys): [
             dict(index=str(i),validator=dict(pubkey=k,activation_epoch=str(i+3)))
             for i,k in enumerate(keys)]}
     config = v.identify(responses.__getitem__)
@@ -133,3 +133,22 @@ def test_progress_measures_elapsed_speed_and_resets():
     assert "eta" not in pace.progress(scan, {}, 150)["blocks"]
     scan.state.update(blocks=[2,101], sync=[1,50], included=6)
     assert all(row["state"] == "complete" for row in pace.progress(scan, {}, 180).values())
+
+
+def test_unfinalized_metadata_never_counts_as_historical_evidence(monkeypatch):
+    from types import SimpleNamespace
+
+    body = dict(finalized=False, execution_optimistic=False, data=["metadata"])
+    response = SimpleNamespace(status=200, read=lambda limit: v.json.dumps(body).encode())
+    conn = SimpleNamespace(request=lambda *a, **kw: None, getresponse=lambda: response, close=lambda: None)
+    monkeypatch.setattr(v.http.client, "HTTPConnection", lambda *a, **kw: conn)
+    def get(path):
+        return v.Local("http://127.0.0.1:3500")(path)
+    assert get("v1/beacon/states/head/validators?id=1") == ["metadata"]
+    with pytest.raises(v.Unavailable, match="not yet finalized"):
+        get("v1/beacon/headers/100")
+    with pytest.raises(v.Unavailable, match="not yet finalized"):
+        get("v1/beacon/states/100/sync_committees")
+    body["execution_optimistic"] = True
+    with pytest.raises(v.Unavailable, match="optimistic"):
+        get("v1/beacon/states/head/validators?id=1")
