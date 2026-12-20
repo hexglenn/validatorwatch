@@ -153,7 +153,7 @@ def test_exit_history_survives_container_replacement(monkeypatch):
 
 
 def test_background_log_import(tmp_path):
-    from app.collectors.backfill import import_container
+    from app.collectors.backfill import import_container, latest
 
     class Validator:
         id = "original"
@@ -175,11 +175,14 @@ def test_background_log_import(tmp_path):
         pass
     else:
         raise AssertionError("Expected interrupted stream")
+    assert latest["validator"]["state"] != "complete"
     container.fail = False
     import_container(container, "validator", path)
     import_container(container, "validator", path)
     container.id = "replacement"
     import_container(container, "validator", path)
+    assert latest["validator"]["state"] == "complete"
+    assert "2 lines" in latest["validator"]["detail"]
     assert ["since" in call for call in calls] == [False, False, True, False]
     assert all(call["stream"] and not call["follow"] and call["timestamps"] for call in calls)
     db = sqlite3.connect(path)
@@ -206,3 +209,39 @@ def test_history_pacing_keeps_all_lines(monkeypatch):
     assert len(delays) == 2
     assert delays[0] == 1 / 32
     assert abs(delays[1] - .19) < .00001
+
+
+def test_live_scan_and_private_status(monkeypatch):
+    from app.collectors import backfill
+    from app.main import redacted
+
+    monkeypatch.setattr(backfill, "latest", {})
+    line = b"2025-01-01T00:00:00Z private data\n"
+    stream = backfill.paced_lines([line] * 257, "validator")
+    for _ in range(257):
+        next(stream)
+    scan = backfill.latest["validator"]
+    assert scan["state"] == "scanning" and "256 lines" in scan["detail"]
+    assert "2025-01-01 00:00:00 UTC" in scan["detail"]
+    assert "private data" not in str(scan)
+    data = dict(host={}, chain={}, network={}, containers=dict(containers=[dict(log_scan=scan)]))
+    safe = redacted(data)["containers"]["containers"][0]["log_scan"]
+    assert "detail" not in safe and safe["state"] == "scanning"
+    assert "detail" in scan
+    list(stream)
+    assert backfill.latest["validator"]["state"] == "saving"
+
+
+def test_scan_error(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from app.collectors import backfill
+
+    monkeypatch.setattr(backfill, "latest", {})
+    settings = SimpleNamespace(container_specs=lambda: [dict(role="validator", id="v", name="validator")])
+    monkeypatch.setattr(backfill, "get_settings", lambda: settings)
+    def unavailable(timeout):
+        raise OSError("Docker unavailable")
+    monkeypatch.setitem(sys.modules, "docker", SimpleNamespace(from_env=unavailable))
+    backfill.startup()
+    assert backfill.latest["v"]["state"] == "error"

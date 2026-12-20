@@ -111,6 +111,12 @@ def sections(data, private):
         if not private:
             label += "  Scheduled " + fmt(m.get("count")) + "  Pending " + fmt(accounts.get("pending"))
         rows = [(label, "bold")]
+        scan = card.get("log_scan")
+        if scan:
+            tone = {"complete": "ok", "error": "warn"}.get(scan["state"], "accent")
+            rows.append((scan["label"], tone))
+            if not private and scan.get("detail"):
+                rows.append((scan["detail"], ""))
         for key in ("Inclusion", "Source", "Target", "Head"):
             pct = m.get("votes", {}).get(key)
             rows.append((f"{key:<12} {fmt(pct, '%')} since launch",

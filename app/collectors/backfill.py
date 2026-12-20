@@ -11,17 +11,39 @@ from app.collectors import activity, prysm
 from app.config import get_settings
 
 
-def paced_lines(stream):
+# The background reader replaces whole snapshots. No raw lines go to the API.
+latest = {}
+
+
+def report(client, state, count, size, stamp):
+    label = {"scanning": "Scanning logs...", "saving": "Saving log history...",
+             "complete": "Log scan complete"}[state]
+    detail = f"{count:,} lines | {size / 1048576:,.2f} MiB"
+    if stamp:
+        detail += time.strftime(" | Through %Y-%m-%d %H:%M:%S UTC", time.gmtime(stamp))
+    latest[client] = dict(state=state, label=label, detail=detail)
+
+
+def paced_lines(stream, client=None):
     """Pace only the historical reader. Live monitoring uses a separate client."""
     # Short batches keep bursts small. Count all input, even irrelevant lines.
     # Thread CPU includes parsing by the caller but excludes other dashboard work.
     wall, cpu = time.monotonic(), time.thread_time()
-    size = 0
+    count = total = size = 0
+    last = None
     for index, chunk in enumerate(stream, 1):
         size += len(chunk)
-        yield from chunk.decode(errors="replace").splitlines()
+        total += len(chunk)
+        lines = chunk.decode(errors="replace").splitlines()
+        count += len(lines)
+        if lines:
+            last = lines[-1]
+        yield from lines
         if size < 65536 and index % 256:
             continue
+        # Sample one timestamp per batch, without reparsing every log entry.
+        if client:
+            report(client, "scanning", count, total, prysm.log_time(last) if last else None)
         elapsed = time.monotonic() - wall
         budget = max(size / (2 * 1024 * 1024), (time.thread_time() - cpu) / 0.10)
         if budget > elapsed:
@@ -29,11 +51,14 @@ def paced_lines(stream):
         # Never catch up with a burst after Docker stalls.
         wall, cpu = time.monotonic(), time.thread_time()
         size = 0
+    if client:
+        report(client, "saving", count, total, prysm.log_time(last) if last else None)
 
 
 def import_container(container, client, path):
     # Read from the previous scan's START so events arriving mid-scan are
     # included on the next pass. Observation keys deduplicate the overlap.
+    report(client, "scanning", 0, 0, None)
     started = int(time.time())
     with closing(sqlite3.connect(path, timeout=10)) as db:
         db.execute("""CREATE TABLE IF NOT EXISTS log_imports (
@@ -43,30 +68,40 @@ def import_container(container, client, path):
         row = db.execute("SELECT since FROM log_imports WHERE client=? AND container_id=?", key).fetchone()
         options = {"since": row[0]} if row and 0 < row[0] <= started else {}
         with closing(container.logs(stream=True, follow=False, timestamps=True, **options)) as stream:
-            first, events = prysm.retained_events(paced_lines(stream), started)
+            first, events = prysm.retained_events(paced_lines(stream, client), started)
         # Commit data and cursor together only after reaching the end of the stream.
         with db:
             if first or events:
                 card = dict(id=client, role="validator", prysm=dict(_first=first, _events=events))
                 activity.update(db, {}, {"containers": [card]}, int(time.time()))
             db.execute("INSERT OR REPLACE INTO log_imports VALUES(?,?,?)", (*key, started))
+    # Only announce success once SQLite has committed the observations and cursor.
+    latest[client] = dict(latest[client], state="complete", label="Log scan complete")
 
 
 def startup():
     log = logging.getLogger(__name__)
+    clients = [s for s in get_settings().container_specs() if s["role"] == "validator" and s["name"]]
+    latest.clear()
+    for spec in clients:
+        latest[spec["id"]] = dict(state="queued", label="Log scan queued")
+    failure = dict(state="error", label="Log scan failed. Will retry at next dashboard startup.")
     try:
         import docker
         with closing(docker.from_env(timeout=60)) as docker_client:
-            for spec in get_settings().container_specs():
-                if spec["role"] != "validator" or not spec["name"]:
-                    continue
+            for spec in clients:
+                client = spec["id"]
                 try:
                     container = docker_client.containers.get(spec["name"])
-                    import_container(container, spec["id"], os.environ["HISTORY_PATH"])
+                    import_container(container, client, os.environ["HISTORY_PATH"])
                 except Exception as exc:
+                    latest[client] = failure
                     log.warning("History import skipped for %s (%s). Will retry next startup.",
-                                spec["id"], type(exc).__name__)
+                                client, type(exc).__name__)
     except Exception as exc:
+        for client, row in latest.items():
+            if row["state"] == "queued":
+                latest[client] = failure
         log.warning("Docker history import unavailable (%s)", type(exc).__name__)
 
 

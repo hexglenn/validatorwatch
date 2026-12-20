@@ -115,6 +115,9 @@ async def _snapshot() -> dict:
     if verified.latest:
         containers["verified"] = verified.latest
     for card in containers["containers"]:
+        scan = backfill.latest.get(card.get("id"))
+        if scan:
+            card["log_scan"] = scan.copy()
         card.pop("_archive", None)
         metrics = card.get("prysm", {})
         if metrics:
@@ -210,6 +213,7 @@ def redacted(snapshot: dict) -> dict:
         containers.get("verified", {}).pop(field, None)
     for card in containers["containers"]:
         card.update(name=None, image=None, detail=None)
+        card.get("log_scan", {}).pop("detail", None)
         card.pop("logs", None)
         card.pop("log_note", None)
         # Allowlist metrics so new reward or account fields stay private.

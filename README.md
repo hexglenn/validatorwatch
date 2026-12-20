@@ -215,6 +215,8 @@ Cumulative inclusion uses completed epochs since validator launch, falling back 
 
 Startup checks up to 20,000 recent lines for a quick result. In the background, ValidatorWatch automatically streams all retained logs for each configured validator container on its first import. The importer processes one container at a time and paces itself to about 2 MiB/s and 10% of one CPU core, whichever is slower. This is about 9 minutes per GiB at full speed. Docker may use additional CPU and disk bandwidth to read or decompress logs. There is no total size or duration cutoff. Older proposals and the earliest observed submission may appear later. Each successful scan saves a checkpoint in the history volume. Later starts read from that checkpoint, and a replacement container gets its own scan.
 
+**Duty history** and the terminal show the current startup scan for each client. The line count, MiB read and timestamp reached update during the scan. **Log scan complete** means the results have been saved. On later starts these numbers cover the incremental scan only. Hide info suppresses the counts and timestamp. Docker streams logs without a total size, so there is no reliable percentage or ETA.
+
 Only dated observations and scan progress are saved by the importer. Duplicate proposals count once. Deleted or rotated logs and past committee gauges cannot be recovered from this scan.
 
 See [collection and retention details](docs/TECHNICAL.md#local-observations).
