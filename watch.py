@@ -143,6 +143,19 @@ def sections(data, private):
                              f"  {event['kind']} #{event['index']}", "warn" if event["kind"] == "failed" else "ok"))
             rows.extend((f"Epoch {r['epoch']}  missed {r['missed']}" + ("" if private else f"/{r['duties']}"), "warn") for r in activity["history"])
         yield card["title"], rows
+        outlook = card.get("outlook")
+        if not private and outlook:
+            rows = [(outlook.get("network", "Odds unavailable"), ""), ("Equal-stake estimates before the draw", "")]
+            for kind, name, key in (("blocks", "Block proposal", "chosen"), ("sync", "Sync committee", "committee")):
+                duty = outlook[kind]
+                rows.append((name + "  Avg interval " + duty.get("average", "-"), "bold"))
+                rows.append(("24h " + duty.get("day", "-") + "   7d " + duty.get("week", "-"), ""))
+                last = activity.get("last", {}).get(key)
+                ago = max(0, int(time.time() - last["at"])) if last else None
+                rows.append(("Last observed " + (f"{ago//3600}h {ago%3600//60}m ago" if last else "-"), ""))
+                rows.append(("Assigned " + duty["next"], "ok") if duty.get("next") else
+                            ("No upcoming assignment reported", ""))
+            yield "Upcoming PulseChain duties", rows
     verified = containers.get("verified")
     if verified:
         def date(stamp):

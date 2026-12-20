@@ -217,7 +217,7 @@
               <p class="hint" x-show="!hidden && client.activity?.oldest_block" x-text="client.activity?.oldest_block ? 'Earliest recorded submission · ' + new Date(client.activity.oldest_block * 1000).toLocaleDateString() : ''"></p>
               <p class="hint" x-text="'Last selection · ' + since(client.activity?.last?.chosen)"></p>
               <p class="hint" x-text="'Last submission · ' + since(client.activity?.last?.submitted)"></p>
-              <p class="hint level-ok" x-show="client.prysm?.proposal_slots?.length" x-text="'Assigned slots · ' + (client.prysm?.proposal_slots || []).join(', ')"></p>
+              <p class="hint level-ok" x-show="!hidden && !client.outlook && client.prysm?.proposal_slots?.length" x-text="'Prysm schedule · slots ' + (client.prysm?.proposal_slots || []).join(', ')"></p>
               <details x-show="client.activity?.recent?.length">
                 <summary>Recent selections and blocks</summary>
                 <template x-for="event in client.activity?.recent || []" :key="event.kind + event.index">
@@ -232,6 +232,25 @@
               <p class="hint" x-text="client.activity?.sync == null ? 'Live membership unavailable' : client.activity.sync + ' active now'"></p>
               <p class="hint" x-show="client.activity?.year" x-text="'365 days · ' + (client.activity?.year?.committee || 0) + ' memberships observed'"></p>
             </article>
+          </div>
+          <div class="verified" x-show="!hidden">
+            <h3>Upcoming PulseChain duties</h3>
+            <p class="hint" x-text="client.outlook?.network ? client.outlook.network + ' · Estimates assume equal stake. Assignments can change.' : 'Odds unavailable · waiting for a complete PulseChain schedule.'"></p>
+            <div class="cards">
+              <template x-for="kind in ['blocks', 'sync']" :key="kind">
+                <article class="card">
+                  <p class="label" x-text="kind === 'blocks' ? 'Block proposal' : 'Sync committee'"></p>
+                  <p class="figure" x-text="client.outlook?.[kind]?.average || '—'"></p>
+                  <p class="hint">Average time between selections</p>
+                  <div class="reading"><span>Chance in 24 hours</span><strong x-text="client.outlook?.[kind]?.day || '—'"></strong></div>
+                  <div class="reading"><span>Chance in 7 days</span><strong x-text="client.outlook?.[kind]?.week || '—'"></strong></div>
+                  <p class="hint" x-text="'Last observed selection · ' + since(client.activity?.last?.[kind === 'blocks' ? 'chosen' : 'committee'])"></p>
+                  <p class="hint" :class="{'level-ok': client.outlook?.[kind]?.next}"
+                     x-text="client.outlook?.[kind]?.next ? 'Assigned · ' + client.outlook[kind].next : 'No upcoming assignment reported'"></p>
+                </article>
+              </template>
+            </div>
+            <p class="hint">Odds describe the usual chances before the draw. A published assignment takes priority.</p>
           </div>
         </div>
       </template>

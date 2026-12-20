@@ -223,6 +223,10 @@ See [collection and retention details](docs/TECHNICAL.md#local-observations).
 
 ## Finalized Beacon history
 
+**Upcoming PulseChain duties** shows the average interval, the chance of at least one selection in 24 hours and 7 days, and the next published assignment in UTC. These are baseline odds before the draw. An assignment takes priority and can change if the chain reorganizes. A long gap does not increase the odds.
+
+For one configured validator client, a separate loopback reader checks the synced Beacon node about once a minute. It reads the PulseChain slot duration, epoch length, sync period and committee size from the node. It counts unique attesters across a complete epoch and uses active local keys or a matching current Prysm schedule. Each draw assumes equal effective stake and independent selections. The calculation counts actual slot or committee boundaries in each window. Unequal stake and changing membership affect accuracy. The next sync period and current and next proposer epochs are checked when the client supports them. Missing assignments do not rule out selection. Hide info removes the forecast.
+
 The web dashboard and terminal details show local submissions and finalized chain counts separately. The scanner runs automatically in Compose for a single validator client with full public keys in Prysm metrics and a loopback Beacon HTTP API. It makes at most one Beacon request per second and pauses when the node reports it is syncing. Set `BEACON_HISTORY=off` in .env to disable it.
 
 - **Canonical blocks** counts finalized blocks by the currently configured keys. A submission in a log alone does not establish inclusion. Missed proposals require historical assignments and evidence of a skipped slot.
