@@ -1,5 +1,6 @@
-"""Optional local import from timestamped Docker logs, streamed via stdin."""
+"""Import retained Docker history at startup or manually via stdin."""
 
+import logging
 import os
 import sqlite3
 import sys
@@ -8,6 +9,46 @@ from contextlib import closing
 
 from app.collectors import activity, prysm
 from app.config import get_settings
+
+
+def import_container(container, client, path):
+    # Read from the previous scan's START so events arriving mid-scan are
+    # included on the next pass. Observation keys deduplicate the overlap.
+    started = int(time.time())
+    with closing(sqlite3.connect(path, timeout=10)) as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS log_imports (
+            client TEXT, container_id TEXT, since INTEGER,
+            PRIMARY KEY(client, container_id))""")
+        key = (client, container.id)
+        row = db.execute("SELECT since FROM log_imports WHERE client=? AND container_id=?", key).fetchone()
+        options = {"since": row[0]} if row and 0 < row[0] <= started else {}
+        with closing(container.logs(stream=True, follow=False, timestamps=True, **options)) as stream:
+            lines = (line for chunk in stream for line in chunk.decode(errors="replace").splitlines())
+            first, events = prysm.retained_events(lines, started)
+        # Commit data and cursor together only after reaching the end of the stream.
+        with db:
+            if first or events:
+                card = dict(id=client, role="validator", prysm=dict(_first=first, _events=events))
+                activity.update(db, {}, {"containers": [card]}, int(time.time()))
+            db.execute("INSERT OR REPLACE INTO log_imports VALUES(?,?,?)", (*key, started))
+
+
+def startup():
+    log = logging.getLogger(__name__)
+    try:
+        import docker
+        with closing(docker.from_env(timeout=60)) as docker_client:
+            for spec in get_settings().container_specs():
+                if spec["role"] != "validator" or not spec["name"]:
+                    continue
+                try:
+                    container = docker_client.containers.get(spec["name"])
+                    import_container(container, spec["id"], os.environ["HISTORY_PATH"])
+                except Exception as exc:
+                    log.warning("History import skipped for %s (%s). Will retry next startup.",
+                                spec["id"], type(exc).__name__)
+    except Exception as exc:
+        log.warning("Docker history import unavailable (%s)", type(exc).__name__)
 
 
 def main():

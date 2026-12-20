@@ -150,3 +150,41 @@ def test_exit_history_survives_container_replacement(monkeypatch):
         activity.update(db, {}, dict(containers=[current]), 1735689610)
         assert current["activity"]["month"]["submitted"] == 1
         assert current["activity"]["first_submission"] == 1735689600
+
+
+def test_background_log_import(tmp_path):
+    from app.collectors.backfill import import_container
+
+    class Validator:
+        id = "original"
+        fail = False
+
+        def logs(self, **options):
+            calls.append(options)
+            yield b"2025-01-01T00:00:00Z Submitted new block slot=2\n"
+            if self.fail:
+                raise OSError("interrupted")
+            yield b"2025-01-01T00:00:00Z Submitted new attestations slot=1\n"
+
+    container, calls = Validator(), []
+    path = tmp_path / "history.db"
+    container.fail = True
+    try:
+        import_container(container, "validator", path)
+    except OSError:
+        pass
+    else:
+        raise AssertionError("Expected interrupted stream")
+    container.fail = False
+    import_container(container, "validator", path)
+    import_container(container, "validator", path)
+    container.id = "replacement"
+    import_container(container, "validator", path)
+    assert ["since" in call for call in calls] == [False, False, True, False]
+    assert all(call["stream"] and not call["follow"] and call["timestamps"] for call in calls)
+    db = sqlite3.connect(path)
+    try:
+        assert db.execute("SELECT count(*) FROM observations WHERE kind='submitted'").fetchone() == (1,)
+        assert db.execute("SELECT seen FROM observations WHERE kind='first_submission'").fetchone() == (1735689600,)
+    finally:
+        db.close()

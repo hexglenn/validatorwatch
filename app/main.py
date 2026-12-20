@@ -8,13 +8,14 @@ from contextlib import asynccontextmanager, suppress
 from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Thread
 
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__, reboot, lan
-from app.collectors import activity, recipients, verified
+from app.collectors import activity, backfill, recipients, verified
 from app.collectors.chain import collect_chain
 from app.collectors.containers import collect_containers, display_logs
 from app.collectors.host import collect_host
@@ -41,6 +42,8 @@ async def lifespan(app):
     workers = []
     if os.getenv("HISTORY_PATH"):
         workers.append(asyncio.create_task(_monitor()))
+        # A long Docker log read must never delay serving requests or shutdown.
+        Thread(target=backfill.startup, daemon=True, name="validator-log-import").start()
         if os.getenv("BEACON_HISTORY", "on").lower() not in ("off", "false", "0"):
             workers.append(asyncio.create_task(verified.monitor(get_settings())))
     try:
