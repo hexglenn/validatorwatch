@@ -628,6 +628,13 @@ class Scan:
             window = dict(start=self.stamp(begin), end=self.stamp(end)-1,
                           complete=hi >= last_epoch and begin == max(self.info["start"], self.info["fork"] if kind == "sync" else 0)*self.size,
                           days=(end-begin)*self.info["seconds"]/DAY)
+            # Only the contiguous range ending at the latest finalized epoch
+            # can prove a rolling total. Older islands do not bridge a gap.
+            # A newer key set can be fully covered before 30 days have elapsed.
+            window["covered"] = [
+                hi >= last_epoch and (window["complete"] or self.stamp(begin) <= now-days*DAY)
+                for days in (30, 365)
+            ] + [window["complete"]]
             if older:
                 window["gaps"] = len(older)
                 window["days"] += sum((b-a)*self.info["seconds"]/DAY for a,b in ranges[:-1])

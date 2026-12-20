@@ -53,6 +53,16 @@ def fmt(n, suffix=""):
     return str(n) + suffix
 
 
+def chain_count(window, metric, index):
+    """Keep incomplete history distinct from a confirmed zero on small screens."""
+    if not window or metric not in window:
+        return "-"
+    count = window[metric][index]
+    if window.get("covered", [False]*3)[index]:
+        return str(count)
+    return f"{count} so far" if count else "Updating"
+
+
 def sections(data, private):
     host, chain = data.get("host", {}), data.get("chain", {})
     containers, network = data.get("containers", {}), data.get("network", {})
@@ -134,9 +144,9 @@ def sections(data, private):
             for window, days in (("month", 30), ("year", 365)):
                 if window in activity:
                     totals = activity[window]
-                    rows.extend([(f"{days}d blocks   {totals.get('chosen',0)} scheduled  "
+                    rows.extend([(f"Local {days}d blocks   {totals.get('chosen',0)} scheduled  "
                                   f"{totals.get('submitted',0)} submitted  {totals.get('failed',0)} failed", ""),
-                                 (f"{days}d committee memberships  {totals.get('committee',0)}", "")])
+                                 (f"Local {days}d committee memberships  {totals.get('committee',0)}", "")])
             rows.append(("Sync committee: " + fmt(activity.get("sync")) + " active", ""))
             for event in activity["recent"]:
                 rows.append((time.strftime("%m-%d %H:%M UTC", time.gmtime(event["at"])) +
@@ -175,10 +185,8 @@ def sections(data, private):
                 window = verified.get(kind)
                 progress = verified.get("progress", {}).get(kind)
                 if window:
-                    month, year, total = window[metric]
-                    complete = progress["state"] == "complete" if progress else window.get("complete")
-                    suffix = "" if complete and not window.get("gaps") else " (Updating)"
-                    rows.append((f"{label}  {month} in 30d  {year} in 365d  {total} total{suffix}", "bold"))
+                    month, year, total = [chain_count(window, metric, i) for i in range(3)]
+                    rows.append((f"{label}  30d {month}  365d {year}  Total {total}", "bold"))
                     rows.append((f"{window['days']:.1f} days checked" if private else
                                  date(window["start"]) + " to " + date(window["end"]), ""))
                     if window.get("gaps"):
@@ -456,12 +464,13 @@ def dashboard_lines(data, width, height, now, half_blocks=True, private=True):
             rows.append((title+" peers",fmt(item.get("peers")),"bold"))
     table(2,1,"Chain",rows)
     totals = activity.get("month",{})
-    table(2,2,"Observed duties  30d",[
-        ("Epoch",fmt(metrics.get("epoch")),"bold"),
-        ("Scheduled blocks",fmt(totals.get("chosen",0)) if activity else "-",""),
-        ("Submitted",fmt(totals.get("submitted",0)) if activity else "-","ok" if totals.get("submitted") else ""),
-        ("Failed",fmt(totals.get("failed",0)) if activity else "-","warn" if totals.get("failed") else ""),
-        ("Memberships",fmt(totals.get("committee",0)) if activity else "-","ok" if activity.get("sync") else "")])
+    verified = containers.get("verified") or {}
+    table(2,2,"Duty history  30d",[
+        ("Blocks",chain_count(verified.get("blocks"),"block",0),"bold"),
+        ("Memberships",chain_count(verified.get("sync"),"committee",0),"bold"),
+        ("Active now",fmt(activity.get("sync")),"ok" if activity.get("sync") else ""),
+        ("Local submitted",fmt(totals.get("submitted",0)) if activity else "-",""),
+        ("Local failed",fmt(totals.get("failed",0)) if activity else "-","warn" if totals.get("failed") else "")])
     celebrations = []
     if metrics.get("selected"):
         celebrations.append("Block proposer selected!")

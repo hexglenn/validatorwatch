@@ -109,15 +109,24 @@ function dashboard() {
       } else if (p.state === "retry") parts.push("Retry next batch");
       return parts.join(" · ");
     },
+    // A zero is definitive only for a fully covered range. Never add
+    // local observations to chain counts, even during a backfill.
+    dutyCount(kind, index) {
+      const row = this.verified()[kind];
+      const count = row?.[kind === "blocks" ? "block" : "committee"]?.[index];
+      if (count == null) return "—";
+      if (!row.covered?.[index] && count === 0) return "Updating";
+      if (index === 0) {
+        const noun = kind === "blocks" ? "block" : "membership";
+        return count + " " + noun + (count === 1 ? "" : "s") + (row.covered?.[0] ? "" : " so far");
+      }
+      return count + (index === 1 ? " in 365 days" : " total") + (row.covered?.[index] ? "" : " (Updating)");
+    },
     confirmed(kind) {
-      const history = this.verified(), row = history[kind];
-      if (!row) return "";
-      const [month, year, all] = row[kind === "blocks" ? "block" : "committee"];
-      // Private mode omits the exact range but retains each scan's progress.
-      const state = history.progress?.[kind]?.state;
-      const complete = !row.gaps && (state ? state === "complete" : row.complete);
-      return month + " in 30 days · " + year + " in 365 days · " + all + " total" +
-        (complete ? "" : " (Updating)");
+      return [1, 2].map(i => {
+        const value = this.dutyCount(kind, i);
+        return value === "Updating" ? (i === 1 ? "365 days" : "Total") + " (Updating)" : value;
+      }).join(" · ");
     },
     verified() { return this.data?.containers?.verified || {}; },
     chainDate(stamp) {

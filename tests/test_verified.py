@@ -360,3 +360,29 @@ def test_slow_schedules_use_faster_headers_without_pausing_committees():
     public.pauses["committees"] = (v.time.monotonic()+60, "request timed out")
     scan.defer("sync", "request timed out", 100)
     assert 160 <= scan.cooldowns(101)["sync"]["until"] <= 161
+
+
+def test_rolling_coverage_uses_only_contiguous_finalized_history():
+    import watch
+    # One day per synthetic epoch. The gap separates the last month from
+    # older history. Summing the lengths of the ranges would hide that gap.
+    chain = dict(info(), start=0, end=399, size=1, seconds=v.DAY)
+    scan = v.Scan(sqlite3.connect(":memory:"), None, chain)
+    now = chain["genesis"] + 400*v.DAY
+    scan.state.update(blocks=[370,399], blocks_older=[[0,365]], sync=[0,199])
+    report = scan.report(now)
+    assert report["blocks"]["covered"] == [True, False, False]
+    assert report["sync"]["covered"] == [True, True, True]
+    assert watch.chain_count(report["blocks"], "block", 0) == "0"
+    assert watch.chain_count(report["blocks"], "block", 1) == "Updating"
+    assert watch.chain_count(None, "committee", 0) == "-"
+    scan.state["blocks"] = [371,399]
+    scan.save([("block", 399, 1)])
+    assert watch.chain_count(scan.report(now)["blocks"], "block", 0) == "1 so far"
+    scan.state["blocks"] = [366,398]
+    assert not any(scan.report(now)["blocks"]["covered"])
+    scan.state = {"blocks": [35,399]}
+    assert scan.report(now)["blocks"]["covered"] == [True, True, False]
+    scan.info["start"] = 395
+    scan.state = {"blocks": [395,399]}
+    assert all(scan.report(now)["blocks"]["covered"])
