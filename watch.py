@@ -63,6 +63,17 @@ def chain_count(window, metric, index):
     return f"{count} so far" if count else "Updating"
 
 
+def duty_countdown(duty, now):
+    """Count down a published start only, dropping it at the slot boundary."""
+    at = duty.get("at")
+    if not isinstance(at, int) or at <= now:
+        return ""
+    hours, rest = divmod(at - int(now), 3600)
+    minutes, seconds = divmod(rest, 60)
+    prefix = f"{hours}h {minutes:02d}" if hours else str(minutes)
+    return f"{prefix}m {seconds:02d}s"
+
+
 def sections(data, private, *, banner=False):
     host, chain = data.get("host", {}), data.get("chain", {})
     containers, network = data.get("containers", {}), data.get("network", {})
@@ -163,19 +174,26 @@ def sections(data, private, *, banner=False):
         outlook = card.get("outlook")
         if not private and outlook:
             rows = [(outlook.get("network", "Odds unavailable"), ""), ("Equal-stake estimates before the draw", "")]
+            now = time.time()
             vote = outlook.get("attest", {})
-            future = next((s for s in vote.get("slots", []) if s["at"] > time.time()), None)
+            future = next((s for s in vote.get("slots", []) if s["at"] > now), None)
             if future:
                 when = time.strftime("%H:%M:%S UTC", time.gmtime(future["at"]))
-                rows.append((f"Attestations  Slot {future['slot']} at {when}  ({future['count']} due)", "ok"))
+                rows.append((f"Attestations in {duty_countdown(future, now)}  Slot {future['slot']} at {when}  ({future['count']} due)", "ok"))
             for kind, name, key in (("blocks", "Block proposal", "chosen"), ("sync", "Sync committee", "committee")):
                 duty = outlook[kind]
-                rows.append((name + "  Avg interval " + duty.get("average", "-"), "bold"))
+                countdown = duty_countdown(duty, now)
+                average = duty.get("average", "-")
+                if countdown:
+                    rows.append((name + " in " + countdown, "ok"))
+                    rows.append(("Average interval " + average, ""))
+                else:
+                    rows.append((name + "  Avg interval " + average, "bold"))
                 rows.append(("24h " + duty.get("day", "-") + "   7d " + duty.get("week", "-"), ""))
                 last = activity.get("last", {}).get(key)
                 ago = max(0, int(time.time() - last["at"])) if last else None
                 rows.append(("Last observed " + (f"{ago//3600}h {ago%3600//60}m ago" if last else "-"), ""))
-                rows.append(("Assigned " + duty["next"], "ok") if duty.get("next") else
+                rows.append(("Assigned " + duty["next"], "ok") if countdown and duty.get("next") else
                             ("No upcoming assignment reported", ""))
             yield "Upcoming PulseChain duties", rows
     verified = containers.get("verified")
@@ -541,12 +559,30 @@ def dashboard_lines(data, width, height, now, half_blocks=True, private=True):
     table(2,1,"Chain",rows)
     totals = activity.get("month",{})
     verified = containers.get("verified") or {}
-    table(2,2,"Duty history  30d",[
-        ("Blocks",chain_count(verified.get("blocks"),"block",0),"bold"),
-        ("Memberships",chain_count(verified.get("sync"),"committee",0),"bold"),
-        ("Active now",fmt(activity.get("sync")),"ok" if activity.get("sync") else ""),
-        ("Local submitted",fmt(totals.get("submitted",0)) if activity else "-",""),
-        ("Local failed",fmt(totals.get("failed",0)) if activity else "-","warn" if totals.get("failed") else "")])
+    duty_rows = [
+        ("Blocks 30d",chain_count(verified.get("blocks"),"block",0),"bold"),
+        ("Memberships 30d",chain_count(verified.get("sync"),"committee",0),"bold"),
+        ("Active now",fmt(activity.get("sync")),"ok" if activity.get("sync") else "")]
+    # Keep live assignments on the main panel too. Local observations are
+    # always available in Details when this panel needs the room.
+    outlook = {} if private else (client.get("outlook") or {})
+    for kind, label in (("blocks", "Block proposal"), ("sync", "Sync committee")):
+        duty = outlook.get(kind, {})
+        left = duty_countdown(duty, now)
+        if left:
+            duty_rows.extend([(label + " in", left, "ok"),
+                              ("Avg interval", duty.get("average", "-"), "")])
+    room = footprint[2][1] - 3
+    title = "Validator duties"
+    if len(duty_rows) > room:
+        # Group sync activity with the title on the shortest dashboards.
+        duty_rows.pop(2)
+        title = "Duties  |  Sync active " + fmt(activity.get("sync"))
+    if len(duty_rows) + 2 <= room:
+        duty_rows.extend([
+            ("Local submitted",fmt(totals.get("submitted",0)) if activity else "-",""),
+            ("Local failed",fmt(totals.get("failed",0)) if activity else "-","warn" if totals.get("failed") else "")])
+    table(2,2,title,duty_rows)
     put(height-1,1,"D details   Space / Tab pages   P " + ("show" if private else "hide") + " private data   A motion   R refresh   Q quit","bold")
     return output
 

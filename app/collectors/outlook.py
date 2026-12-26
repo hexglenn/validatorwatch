@@ -199,9 +199,13 @@ def display(data, metrics, now, previous=None):
     future = [s for s in data["proposals"] + metrics.get("proposal_slots", []) if s > slot]
     if future:
         first = min(future)
+        # Clients tick locally from these Unix timestamps. Never infer a
+        # scheduled time from an average or parse the human-readable label.
+        result["blocks"]["at"] = genesis + first*seconds
         result["blocks"]["next"] = f"Slot {first} at " + time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(genesis + first*seconds))
     start = data["committee"]
     if start and start > now:
+        result["sync"]["at"] = start
         result["sync"]["next"] = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(start))
     return result
 

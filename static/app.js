@@ -81,8 +81,16 @@ function dashboard() {
     voteCountdown(client) {
       const vote = this.nextVote(client);
       if (!vote) return "—";
-      const left = vote.at - this.hostSeconds();
-      return Math.floor(left/60) + "m " + String(left%60).padStart(2, "0") + "s";
+      return this.dutyCountdown(vote) || "—";
+    },
+    dutyCountdown(duty) {
+      if (!Number.isFinite(duty?.at)) return "";
+      const left = duty.at - this.hostSeconds();
+      if (left <= 0) return "";
+      const hours = Math.floor(left / 3600);
+      const mins = Math.floor(left / 60) % 60;
+      const prefix = hours ? hours + "h " + String(mins).padStart(2, "0") : mins;
+      return prefix + "m " + String(left % 60).padStart(2, "0") + "s";
     },
     voteTime(client) {
       const vote = this.nextVote(client);

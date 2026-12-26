@@ -54,6 +54,9 @@ def test_live_pulse_duties(monkeypatch):
     assert value["network"] == "1 of 64 active validators"
     assert value["blocks"]["next"].startswith("Slot 322 ")
     assert value["sync"]["next"].endswith("UTC")
+    assert value["sync"]["at"] == genesis + 256*320
+    assert value["blocks"]["at"] == genesis + 3220
+    assert o.display(data, {}, now+10)["blocks"]["at"] == genesis + 3550
     assert value["sync"]["day"] == "6.1%"
     assert o.display(data, {}, now+10)["blocks"]["next"].startswith("Slot 355 ")
     assert o.display(data, {}, now+151) is None
@@ -85,6 +88,8 @@ def test_rollover_and_short_outage_keep_estimates_only():
         assert result["sync"]["average"] == "4.0 days"
         assert "refreshing" in result["network"]
     assert "next" not in o.display(None, {}, now, old)["blocks"]
+    assert "at" not in o.display(None, {}, now, old)["sync"]
+    assert "at" not in o.display(data, {}, now+99, old)["sync"]
     assert o.display(None, {}, now+150, old) is None
     assert o.display(None, {"epoch":11,"count":24}, now, old) is None
 

@@ -232,3 +232,30 @@ def test_terminal_duties_follow_live_signals_and_stay_on_borders():
     card["activity"]["sync"] = 0
     card["outlook"] = {"sync": {"next": "future"}}
     assert watch.active_duties(data) == (False, False)
+
+
+def test_published_countdowns_expire_and_respect_privacy(monkeypatch):
+    monkeypatch.setattr(watch.time, "time", lambda: 100)
+    outlook = dict(blocks=dict(at=112, next="Slot 11", average="5.2 hours"),
+                   sync=dict(at=100+16*3600+62, next="Upcoming UTC", average="4.0 days"))
+    card = dict(role="validator", title="Validator", outlook=outlook)
+    data = dict(summary={}, containers=dict(containers=[card]))
+    assert watch.duty_countdown(outlook["blocks"], 111.9) == "0m 01s"
+    assert not watch.duty_countdown(outlook["blocks"], 112)
+    assert not watch.duty_countdown(dict(average="5.2 hours"), 100)
+    for width, height in ((114,34), (132,41), (190,54)):
+        cells = watch.dashboard_lines(data, width, height, 100, private=False)
+        text = [s for _,_,s,_ in cells]
+        for timer, avg in (("0m 12s","5.2 hours"), ("16h 01m 02s","4.0 days")):
+            i = text.index(timer)
+            assert text[i+2] == avg and cells[i][0] < cells[i+2][0]
+            assert timer not in str(watch.dashboard_lines(data,width,height,100,private=True))
+        assert all(0 <= y < height and x+len(s) < width for y,x,s,_ in cells)
+    detail = dict(watch.sections(data, False))["Upcoming PulseChain duties"]
+    assert ("Block proposal in 0m 12s", "ok") in detail
+    assert ("Average interval 4.0 days", "") in detail
+    monkeypatch.setattr(watch.time, "time", lambda: 112)
+    detail = dict(watch.sections(data, False))["Upcoming PulseChain duties"]
+    assert ("Block proposal  Avg interval 5.2 hours", "bold") in detail
+    assert "Slot 11" not in str(detail)
+    assert "Upcoming PulseChain duties" not in dict(watch.sections(data, True))

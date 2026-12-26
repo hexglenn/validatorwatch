@@ -272,13 +272,14 @@
               <template x-for="kind in ['blocks', 'sync']" :key="kind">
                 <article class="card">
                   <p class="label" x-text="kind === 'blocks' ? 'Block proposal' : 'Sync committee'"></p>
-                  <p class="figure" x-text="client.outlook?.[kind]?.average || '—'"></p>
-                  <p class="hint">Average time between selections</p>
+                  <p class="figure" :class="{'level-ok': dutyCountdown(client.outlook?.[kind])}"
+                     x-text="dutyCountdown(client.outlook?.[kind]) || client.outlook?.[kind]?.average || '—'"></p>
+                  <p class="hint" x-text="dutyCountdown(client.outlook?.[kind]) ? 'Until assignment · Average interval ' + (client.outlook[kind].average || 'unavailable') : 'Average time between selections'"></p>
                   <div class="reading"><span>Chance in 24 hours</span><strong x-text="client.outlook?.[kind]?.day || '—'"></strong></div>
                   <div class="reading"><span>Chance in 7 days</span><strong x-text="client.outlook?.[kind]?.week || '—'"></strong></div>
                   <p class="hint" x-text="'Last observed selection · ' + since(client.activity?.last?.[kind === 'blocks' ? 'chosen' : 'committee'])"></p>
-                  <p class="hint" :class="{'level-ok': client.outlook?.[kind]?.next}"
-                     x-text="client.outlook?.[kind]?.next ? 'Assigned · ' + client.outlook[kind].next : 'No upcoming assignment reported'"></p>
+                  <p class="hint" :class="{'level-ok': dutyCountdown(client.outlook?.[kind])}"
+                     x-text="dutyCountdown(client.outlook?.[kind]) ? 'Assigned · ' + client.outlook[kind].next : 'No upcoming assignment reported'"></p>
                 </article>
               </template>
             </div>
