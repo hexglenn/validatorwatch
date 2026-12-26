@@ -120,7 +120,8 @@
           <dialog x-ref="rebootDialog" class="restart-dialog" @close="$refs.rebootCode.value = ''">
             <form @submit.prevent="restartHost()">
               <h2>Restart host?</h2>
-              <p>Set restart to always for geth, beacon and validator. Stop running clients in reverse order, then reboot. Exited clients will also start at boot. Confirm no other host signs with these keys. Voting will pause.</p>
+              <p class="level-warn"><strong>Your validators may miss attestations while the host restarts and the clients catch up.</strong></p>
+              <p>Set restart to always for geth, beacon and validator. Stop running clients in reverse order, then reboot. Exited clients will also start at boot. Confirm no other host signs with these keys.</p>
               <p class="hint">On the validator host, run <code>sudo cat /etc/validatorwatch/reboot.code</code></p>
               <label>Host confirmation code
                 <input type="password" x-ref="rebootCode" required autocomplete="off" pattern="[0-9a-f]{32}" maxlength="32">
