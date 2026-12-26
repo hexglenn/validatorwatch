@@ -143,6 +143,7 @@ class HeaderPace:
     def __init__(self):
         self.previous = None
         self.next_sample = self.slow_until = 0
+        self.fast_reads = 0
         self.rate = 1
 
     def sample(self):
@@ -171,13 +172,31 @@ class HeaderPace:
                     elapsed = total - before[0]
                     spare = (elapsed > 0 and (idle-before[1])/elapsed >= .45
                              and 0 <= (wait-before[2])/elapsed < .03 and free >= .20)
-                    self.rate = min(8, self.rate * 2) if spare else 1
+                    # Require sustained low latency and extra headroom before
+                    # exceeding the normal eight local header reads per second.
+                    fast = (spare and (idle-before[1])/elapsed >= .65
+                            and (wait-before[2])/elapsed < .01 and free >= .30)
+                    if not fast:
+                        self.fast_reads = 0
+                    cap = 16 if fast and self.fast_reads >= 64 else 8
+                    self.rate = min(cap, self.rate * 2) if spare else 1
             except (OSError, IndexError, KeyError, ValueError, ZeroDivisionError):
                 self.previous = None
+                self.fast_reads = 0
                 self.rate = 1
         return 1 / self.rate
 
+    def measured(self, duration, now):
+        if duration >= .08:
+            self.backoff(now)
+        elif duration >= .02:
+            self.rate = min(self.rate, 8)
+            self.fast_reads = 0
+        elif self.rate >= 8:
+            self.fast_reads += 1
+
     def backoff(self, now):
+        self.fast_reads = 0
         self.rate = 1
         self.previous = None
         self.slow_until = now + 30
@@ -220,8 +239,7 @@ class Local:
         if header_read:
             self.header_count += 1
             finished = time.monotonic()
-            if finished - self.last_start >= .08:
-                self.headers.backoff(finished)
+            self.headers.measured(finished - self.last_start, finished)
         return result
 
     def request(self, path, missing, live):
@@ -294,9 +312,13 @@ def identify(api):
                 fork=int(spec["ALTAIR_FORK_EPOCH"]))
 
 
-def header(api, slot):
+def header(api, slot, cache=None):
     """404 alone is not a missed proposal. Prove a gap from a later block's parent."""
-    for offset in range(5):
+    if cache is not None and slot in cache:
+        return cache[slot]
+    # PulseChain epoch 322811 had five consecutive empty slots. Look
+    # ahead up to 32 slots. A missing response alone proves nothing.
+    for offset in range(33):
         row = api(f"v1/beacon/headers/{slot+offset}", missing=True)
         if row is None:
             continue
@@ -306,7 +328,13 @@ def header(api, slot):
         if not offset:
             return int(msg["proposer_index"])
         parent = api("v1/beacon/headers/" + msg["parent_root"])
-        if parent["canonical"] and int(parent["header"]["message"]["slot"]) < slot:
+        if (parent["canonical"] and parent.get("root", msg["parent_root"]) == msg["parent_root"]
+                and int(parent["header"]["message"]["slot"]) < slot):
+            if cache is not None:
+                # Only reuse proven absences and the canonical successor.
+                cache.clear()
+                cache.update(dict.fromkeys(range(slot, slot+offset)))
+                cache[slot+offset] = int(msg["proposer_index"])
             return None
         break
     raise Unavailable("Historical headers unavailable")
@@ -350,6 +378,7 @@ class Scan:
         self.size, self.period = info["size"], info["period"]
         self.ids = info["indices"]
         self.unavailable_duties = 0
+        self.header_cache = {}
         self.target = None
         self.committees = {}
         db.execute("CREATE TABLE IF NOT EXISTS cursors (scope TEXT PRIMARY KEY, state TEXT)")
@@ -502,9 +531,9 @@ class Scan:
         # choosing the faster method. Never increase the local safety caps.
         probe = (self.public and self.state.get("headers_only") and full_epoch
                  and time.monotonic() >= self.public.next_probe and len(self.public.schedule_times) == 3
-                 and sum(self.public.schedule_times)/3 > self.size/8)
+                 and sum(self.public.schedule_times)/3 > self.size/16)
         if (assigned is None and self.public and self.public.mode == "accelerated"
-                and full_epoch and not probe):
+                and not probe):
             try:
                 started = time.monotonic()
                 rows = self.public(f"v1/validator/duties/proposer/{epoch}")
@@ -530,7 +559,7 @@ class Scan:
             # repeats at most eight reads and can never skip an unsaved block.
             try:
                 for slot in range(slot, (epoch+1)*self.size):
-                    proposer = header(self.api, slot)
+                    proposer = header(self.api, slot, self.header_cache)
                     self.state[key] = slot+1
                     if proposer in self.ids:
                         events.append(("block",slot,1))
@@ -546,13 +575,19 @@ class Scan:
                 self.public.prefer_local(time.monotonic()-started)
             self.state["headers_only"] = True
             return events
+        # A resumed epoch may now have a schedule. Already checkpointed
+        # slots retain their events and do not require a second header read.
+        key = "slot_" + str(epoch)
+        resume = self.state.get(key, 0)
         for slot, validator in assigned.items():
-            if validator not in self.ids:
+            if slot < resume or validator not in self.ids:
                 continue
-            proposer = header(self.api, slot)
+            proposer = header(self.api, slot, self.header_cache)
             if proposer is not None and proposer != validator:
                 raise Unavailable("Inconsistent proposer data")
             events.append(("miss" if proposer is None else "block", slot, 1))
+        if self.state.pop(key, None) is not None:
+            self.state["headers_only"] = True
         return events
 
     def first_vote(self):

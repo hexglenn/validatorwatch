@@ -386,3 +386,72 @@ def test_rolling_coverage_uses_only_contiguous_finalized_history():
     scan.info["start"] = 395
     scan.state = {"blocks": [395,399]}
     assert all(scan.report(now)["blocks"]["covered"])
+
+
+def test_resume_pulsechain_epoch_322811_after_five_skipped_slots():
+    calls = []
+    def api(path, **opts):
+        calls.append(path)
+        value = path.split("/")[-1]
+        if value == "before":
+            return dict(block(10329961), root="before")
+        slot = int(value)
+        if 10329962 <= slot <= 10329966:
+            return None
+        return block(slot)
+    db = sqlite3.connect(":memory:")
+    config = dict(info(), size=32, end=322811)
+    scan = v.Scan(db, api, config)
+    scan.state["slot_322811"] = 10329962
+    scan.save([("block", 10329961, 1)])
+    scan = v.Scan(db, api, config)
+    assert scan.advance("blocks")
+    assert "slot_322811" not in scan.state
+    assert len(calls) == 23  # 22 remaining slots and one parent proof
+    assert scan.report(0)["blocks"]["block"][2] == 18
+    assert "miss" not in scan.report(0)["blocks"]
+
+
+def test_cannot_bridge_missing_headers_with_wrong_parent():
+    def api(path, **opts):
+        if path.endswith("/before"):
+            return dict(block(5), root="wrong")
+        return block(11) if path.endswith("/11") else None
+    cache = {}
+    with pytest.raises(v.Unavailable):
+        v.header(api, 6, cache)
+    assert not cache
+
+
+def test_public_schedule_can_finish_partial_epoch():
+    from threading import Event
+    public = v.Public(Event(), "accelerated")
+    public.network = ("chain", 1000)
+    public.read = lambda path, missing: [dict(slot=n, validator_index=7) for n in (6, 7)]
+    def local(path, **opts):
+        assert path == "v1/beacon/headers/7"
+        return block(7)
+    scan = v.Scan(sqlite3.connect(":memory:"), local, dict(info(), root="chain"), public)
+    scan.state["slot_3"] = 7
+    scan.save([("block", 6, 1)])
+    assert scan.advance("blocks")
+    assert "slot_3" not in scan.state
+    assert scan.report(1100)["blocks"]["block"] == [2, 2, 2]
+
+
+def test_fast_headers_require_sustained_capacity_and_stop_under_load(monkeypatch):
+    pace = v.HeaderPace()
+    samples = iter([(i*100, i*70, 0, .5) for i in range(1,7)] + [(700, 425, 5, .5)])
+    monkeypatch.setattr(pace, "sample", lambda: next(samples))
+    for t in (0, 2, 4, 6):
+        pace.interval(t)
+    for _ in range(63):
+        pace.measured(.005, 7)
+    assert pace.interval(8) == 1/8
+    pace.measured(.005, 9)
+    assert pace.interval(10) == 1/16
+    pace.measured(.025, 11)
+    assert pace.rate == 8
+    assert pace.interval(12) == 1
+    pace.measured(.085, 13)
+    assert pace.interval(42) == 1
