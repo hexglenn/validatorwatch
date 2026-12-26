@@ -92,6 +92,8 @@ When the overall status is **Down**, panel outlines and primary text turn red on
 
 </details>
 
+When the validator reports a block proposal selection, gold stars travel across the terminal. An active sync committee duty gets a slower turquoise animation. Lights follow the Duty history card on the large dashboard while the banner remains visible on compact pages. A future committee assignment alone does not trigger the animation. Press **A** to pause or resume motion without hiding the announcement. These effects use the normal terminal refresh loop and make no extra requests.
+
 Press **D** to switch between the dashboard and details. Smaller windows and multiple validator clients use the compact view to keep individual readings visible.
 
 The client combines overview and validator details side by side when they fit, stacks them in a tall terminal, and uses extra pages only as needed. These previews use sample data. Press **P** to show or hide personal details. Colors depend on your terminal theme.

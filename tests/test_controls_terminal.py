@@ -193,3 +193,42 @@ def test_terminal_visibility(monkeypatch, flags, hidden):
     monkeypatch.setattr(watch, "fetch", fetch)
     watch.main()
     assert calls == [hidden]
+
+
+@pytest.mark.parametrize("width", [20, 32, 64, 80, 114, 190])
+def test_terminal_duty_banners(width):
+    assert not watch.duty_banner((False, False), width, 0)
+    for duties in [(True, False), (False, True), (True, True)]:
+        still = watch.duty_banner(duties, width, None)
+        assert len(still) == 1
+        frames = []
+        for tick in range(28):
+            frame = watch.duty_banner(duties, width, tick)
+            assert frame[0] == still[0]
+            occupied = set()
+            for x, text, color in frame:
+                assert text.isascii() and 0 <= x and x + len(text) < width
+                assert not occupied.intersection(range(x, x+len(text)))
+                occupied.update(range(x, x+len(text)))
+            frames.append(frame)
+        assert len(set(map(str, frames))) >= 3
+
+
+def test_terminal_duties_follow_live_signals_and_stay_on_borders():
+    card = dict(role="validator", title="Validator", prysm={}, activity={})
+    data = dict(summary={}, containers=dict(containers=[card]))
+    assert watch.active_duties(data) == (False, False)
+    card["prysm"]["selected"] = True
+    card["activity"]["sync"] = 1
+    assert watch.active_duties(data) == (True, True)
+    for width, height in [(114,34), (132,41), (190,54)]:
+        cells = watch.dashboard_lines(data, width, height, 0)
+        borders = {(y,x+i) for y,x,text,level in cells if level == "border" for i in range(len(text))}
+        for frame in range(180):
+            lights = watch.duty_lights(cells, frame, True)
+            assert len(lights) == 8
+            assert all((y,x) in borders for y,x,_,_ in lights)
+    card["prysm"]["selected"] = False
+    card["activity"]["sync"] = 0
+    card["outlook"] = {"sync": {"next": "future"}}
+    assert watch.active_duties(data) == (False, False)

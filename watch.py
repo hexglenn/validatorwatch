@@ -63,7 +63,7 @@ def chain_count(window, metric, index):
     return f"{count} so far" if count else "Updating"
 
 
-def sections(data, private):
+def sections(data, private, *, banner=False):
     host, chain = data.get("host", {}), data.get("chain", {})
     containers, network = data.get("containers", {}), data.get("network", {})
     cards = containers.get("containers", [])
@@ -76,10 +76,11 @@ def sections(data, private):
     alerts.update(summary.get("attestation_alerts", {}))
     lines = [("! " + msg, alerts.get(msg, "notice" if msg == summary.get("reboot_notice") else "warn"))
              for msg in summary.get("alerts", [])]
-    for card in cards:
-        if card.get("prysm", {}).get("selected"):
+    if not banner:  # Plain text and --once have no animated header.
+        proposal, committee = active_duties(data)
+        if proposal:
             lines.append(("*** Selected to propose a block! ***", "ok"))
-        if card.get("activity", {}).get("sync"):
+        if committee:
             lines.append(("*** Sync committee duty active! ***", "ok"))
     lines += [(("" if private else "Scheduled " + total + "   ") + (host.get("os", {}).get("name") or "System") + " updates " + fmt(maintenance.get("updates")), "bold"),
               ("CPU " + fmt(host.get("cpu", {}).get("percent"), "%") +
@@ -229,11 +230,11 @@ def sections(data, private):
 
 
 
-def pages(data, private, width, height, *, columns=True):
+def pages(data, private, width, height, *, columns=True, banner=False):
     # Wrap at the actual terminal boundary and reserve title, clock and controls.
     width, room = max(1, width - 1), max(1, height - 3)
     result = []
-    groups = list(sections(data, private))
+    groups = list(sections(data, private, banner=banner))
 
     def wrap(rows, limit):
         return [(part, level) for line, level in rows
@@ -336,6 +337,69 @@ def board_fits(data, width, height):
     # Avoid collapsing several clients into a misleading single timer.
     cards = data.get("containers", {}).get("containers", [])
     return width >= 114 and height >= 34 and sum(c.get("role") == "validator" for c in cards) == 1
+
+
+def active_duties(data):
+    """Use observed duties only. Odds and upcoming committee times are not activity."""
+    cards = data.get("containers", {}).get("containers", []) if data else []
+    return (any(c.get("prysm", {}).get("selected") for c in cards),
+            any(c.get("activity", {}).get("sync") for c in cards))
+
+
+def duty_banner(duties, width, frame):
+    """A stationary label flanked by two outward-moving ASCII star trails.
+
+    Leave the last terminal column unused to prevent SSH line wrapping.
+    A None frame keeps the announcement readable with motion disabled.
+    """
+    proposal, committee = duties
+    if not (proposal or committee) or width < 20:
+        return []
+    if proposal and committee:
+        labels = ("BLOCK PROPOSER SELECTED  +  SYNC COMMITTEE ACTIVE", "PROPOSER + SYNC", "BP + SC")
+    elif proposal:
+        labels = ("BLOCK PROPOSER SELECTED", "PROPOSER", "BP")
+    else:
+        labels = ("SYNC COMMITTEE ACTIVE", "SYNC ACTIVE", "SC")
+    label = next(s for s in labels if len(s) <= width-11)
+    x = (width-1-len(label))//2
+    color = "gold" if proposal else "aqua"
+    line = [(x, label, color)]
+    if frame is None:
+        return line
+    # Mirror sparks around the text. A long committee duty moves more slowly.
+    tick = frame if proposal else frame//2
+    trail = {0: ("*", color), 1: ("+", "ok"), 2: ("-", "accent"),
+             3: (".", "accent"), 8: (".", color)}
+    for distance in range(2, x+1):
+        phase = (tick-distance) % 14
+        if phase not in trail:
+            continue
+        glyph, shade = trail[phase]
+        line.append((x-distance, glyph, shade))
+        line.append((x+len(label)-1+distance, glyph, shade))
+    return line
+
+
+def duty_lights(cells, frame, proposal):
+    """Trace the duty card border only. Never draw on a metric or warning."""
+    # The bottom-right box is the last pair of horizontal borders.
+    edges = [(y, x, len(text)) for y, x, text, level in cells
+             if level == "border" and text.startswith("+")]
+    if len(edges) < 2:
+        return []
+    (top, left, width), (bottom, _, _) = edges[-2:]
+    right = left+width-1
+    perimeter = ([(top, x) for x in range(left, right)] +
+                 [(y, right) for y in range(top, bottom)] +
+                 [(bottom, x) for x in range(right, left, -1)] +
+                 [(y, left) for y in range(bottom, top, -1)])
+    lights = []
+    for start in (0, len(perimeter)//2):
+        for offset, glyph in enumerate("*+.."):
+            y, x = perimeter[(start + frame - offset) % len(perimeter)]
+            lights.append((y, x, glyph, ("gold" if proposal else "aqua") if offset == 0 else "accent"))
+    return lights
 
 
 def dashboard_lines(data, width, height, now, half_blocks=True, private=True):
@@ -483,14 +547,7 @@ def dashboard_lines(data, width, height, now, half_blocks=True, private=True):
         ("Active now",fmt(activity.get("sync")),"ok" if activity.get("sync") else ""),
         ("Local submitted",fmt(totals.get("submitted",0)) if activity else "-",""),
         ("Local failed",fmt(totals.get("failed",0)) if activity else "-","warn" if totals.get("failed") else "")])
-    celebrations = []
-    if metrics.get("selected"):
-        celebrations.append("Block proposer selected!")
-    if activity.get("sync"):
-        celebrations.append("Sync committee active!")
-    if celebrations:
-        put(2, 1, "*** " + "  ***  ".join(celebrations) + " ***", "ok")
-    put(height-1,1,"D details   Space / Tab pages   P " + ("show" if private else "hide") + " private data   R refresh   Q quit","bold")
+    put(height-1,1,"D details   Space / Tab pages   P " + ("show" if private else "hide") + " private data   A motion   R refresh   Q quit","bold")
     return output
 
 
@@ -519,6 +576,14 @@ def interactive(screen, port, private):
                 curses.init_pair(i, color, 0)
                 colors[level] = curses.color_pair(i) | (0 if level == "border" else curses.A_BOLD)
 
+    # Bright gold for proposals and turquoise for live committee service.
+    # Low-color SSH terminals reuse basic colors and monochrome keeps bold.
+    for i, (name, color) in enumerate((("gold", 220), ("aqua", 51)), 7):
+        colors[name] = colors.get("warn" if name == "gold" else "accent", curses.A_BOLD)
+        if curses.has_colors() and curses.COLORS >= 256 and i < curses.COLOR_PAIRS:
+            curses.init_pair(i, color, 0)
+            colors[name] = curses.color_pair(i) | curses.A_BOLD
+
     # Keep keyboard navigation and quit responsive even during an API timeout.
     wake = threading.Event()
     state = [private, None, "Connecting..."]
@@ -539,6 +604,7 @@ def interactive(screen, port, private):
     threading.Thread(target=poll, daemon=True).start()
     index = 0
     details = False
+    motion = True
     layout = None
     while True:
         h, w = screen.getmaxyx()
@@ -547,6 +613,11 @@ def interactive(screen, port, private):
             data, error = None, "Refreshing..."
         fits = data and board_fits(data, w, h)
         board = fits and not details
+        duties = active_duties(data)
+        banner = any(duties) and w >= 20 and h >= 5
+        # Reuse the input loop clock. Animation never triggers an API request.
+        frame = int(time.monotonic()*4) if motion and banner else None
+        extra = int(banner and not board)
         # Update the elapsed attestation timer between API polls.
         key = (id(data), private, w, h, error, int(time.time()), board)
         if layout != key:
@@ -555,7 +626,7 @@ def interactive(screen, port, private):
                 cells = dashboard_lines(data, w, h, time.time(), encoding.lower().replace("-", "") == "utf8", private=private)
                 views = [("Dashboard", [])]
             else:
-                views = pages(data, private, w, h) if data else [("Connection", [(error, "warn")])]
+                views = pages(data, private, w, h-extra, banner=banner) if data else [("Connection", [(error, "warn")])]
             layout = key
         index %= len(views)
         title, rows = views[index]
@@ -587,7 +658,7 @@ def interactive(screen, port, private):
             draw(0, f"{head}{summary.get('title','-')} {index+1}/{len(views)} {title}", summary.get("level"))
             stamp = time.strftime("%H:%M:%S local  ") if w >= 45 else ""
             draw(1, stamp + time.strftime("%H:%M UTC", time.gmtime()) + (" PRIVATE" if private else " VISIBLE"))
-            for y, (line, level) in enumerate(rows, 2):
+            for y, (line, level) in enumerate(rows, 2+extra):
                 if isinstance(level, tuple):
                     split, lc, rc = level
                     draw(y, line[:split], lc)
@@ -597,8 +668,16 @@ def interactive(screen, port, private):
                     draw(y, line, level)
             draw(h-1, "q quit  <> page  p privacy  Arrows/Space/Tab cycle  r refresh" if w >= 61
                  else "q quit <> page p hide" if not private else "q quit <> page p show", "bold")
+            if banner and w >= 88:
+                draw(h-1, "A motion", "bold", 62)
             if fits:
                 draw(h-1, "D dashboard", "accent", w-15)
+        if banner:
+            for x, glyph, shade in duty_banner(duties, w, frame):
+                draw(2, glyph, shade, x)
+            if board and frame is not None and summary.get("level") != "crit":
+                for y, x, glyph, shade in duty_lights(cells, frame if duties[0] else frame//2, duties[0]):
+                    draw(y, glyph, shade, x)
         screen.refresh()
         key = screen.getch()
         if key in (ord("q"), ord("Q"), 3, 27):
@@ -615,6 +694,8 @@ def interactive(screen, port, private):
         elif key in (ord("d"), ord("D")) and fits:
             details = not details
             index = 0
+        elif key in (ord("a"), ord("A")):
+            motion = not motion
         elif key in (ord("p"), ord("P")):
             private = not private
             index = 0

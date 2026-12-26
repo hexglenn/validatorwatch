@@ -87,3 +87,12 @@ def test_rollover_and_short_outage_keep_estimates_only():
     assert "next" not in o.display(None, {}, now, old)["blocks"]
     assert o.display(None, {}, now+150, old) is None
     assert o.display(None, {"epoch":11,"count":24}, now, old) is None
+
+
+def test_average_intervals_are_not_countdowns():
+    share = 25/47144
+    period = 256*32*10
+    for now in (0, 70000, 5*period):
+        assert o.estimate(share, 10, 1, now, 0)["average"] == "5.2 hours"
+        assert o.estimate(share, period, 512, now, 0)["average"] == "4.0 days"
+    assert o.estimate(share, period, 512, 0, 0)["day"] == "23.8%"
