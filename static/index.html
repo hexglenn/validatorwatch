@@ -355,7 +355,7 @@
           <div class="spark"><canvas x-ref="memChart"></canvas></div>
         </article>
         <article class="card" :data-level="diskLevel()">
-          <p class="label">Disk free</p>
+          <p class="label">Disk</p>
           <template x-for="disk in disks()" :key="disk.path">
             <div>
               <p class="figure" :class="levelClass(disk.level)" x-text="diskFree(disk)"></p>
@@ -366,6 +366,13 @@
             </div>
           </template>
           <p class="hint" x-show="!disks().length">No disk reading</p>
+          <p class="hint" x-text="diskRates()" title="Total reads and writes across host disks"></p>
+          <p class="hint" x-show="host().disk_io?.state === 'ready'" title="Busy time on the busiest disk and CPU time waiting for I/O across the host">
+            Disk busy <strong x-text="pct(host().disk_io?.busy)"></strong> · I/O wait <strong x-text="pct(host().disk_io?.iowait)"></strong>
+          </p>
+          <div class="spark" x-show="host().disk_io?.state === 'ready'">
+            <canvas x-ref="diskChart" role="img" aria-label="Busiest disk activity over recent refreshes, 0 to 100 percent"></canvas>
+          </div>
         </article>
         <article class="card" :data-level="host().load?.level || 'unknown'">
           <p class="label">System</p>

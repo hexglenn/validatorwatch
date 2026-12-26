@@ -12,6 +12,7 @@ function dashboard() {
     tick: Date.now(),
     cpuHist: [],
     memHist: [],
+    diskHist: [],
     labels: [],
     timer: null,
 
@@ -454,6 +455,13 @@ function dashboard() {
       return disk.free_pct + "% free";
     },
 
+    diskRates() {
+      const io = this.host().disk_io;
+      if (io?.state === "sampling") return "Measuring disk activity…";
+      if (io?.state !== "ready") return "Disk activity unavailable";
+      return "Read " + io.read_mbps + " MB/s · Write " + io.write_mbps + " MB/s";
+    },
+
     diskHint(disk) {
       if (!disk.free_label) return disk.label || "";
       return disk.free_label + " free · " + (disk.used_pct ?? "—") + "% used";
@@ -592,14 +600,17 @@ function dashboard() {
       const mem = this.host().memory ? this.host().memory.percent : null;
       this.labels.push("");
       this.cpuHist.push(cpu === undefined ? null : cpu);
+      this.diskHist.push(this.host().disk_io?.busy ?? null);
       this.memHist.push(mem === undefined ? null : mem);
       while (this.labels.length > 36) {
         this.labels.shift();
         this.cpuHist.shift();
         this.memHist.shift();
+        this.diskHist.shift();
       }
       this.$nextTick(() => {
         this.draw("cpuChart", this.cpuHist, "#00b4ff");
+        if (this.host().disk_io?.state === "ready") this.draw("diskChart", this.diskHist, "#00b4ff");
         this.draw("memChart", this.memHist, "#0080ff");
       });
     },
@@ -620,7 +631,7 @@ function dashboard() {
               tension: 0.35,
               pointRadius: 0,
               borderWidth: 2,
-              spanGaps: true,
+              spanGaps: refName !== "diskChart",
             }],
           },
           options: {

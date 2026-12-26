@@ -98,6 +98,12 @@ def sections(data, private):
         days = forecast.get("days")
         eta = f"~{days:.1f} days to full" if days is not None else forecast.get("state", "-")
         lines.append((f"{disk.get('label')}  {disk.get('free_label') or '-'} free  {eta}", disk.get("level")))
+    io = host.get("disk_io", {})
+    if io.get("state") == "ready":
+        lines.append((f"Disk read {fmt(io['read_mbps'])} MB/s  Write {fmt(io['write_mbps'])} MB/s", ""))
+        lines.append((f"Busiest disk {fmt(io['busy'], '%')}  CPU I/O wait {fmt(io.get('iowait'), '%')}", ""))
+    elif io:
+        lines.append(("Measuring disk activity" if io.get("state") == "sampling" else "Disk activity unavailable", ""))
     lines.append(("Beacon IP check: " + network.get("advertisement", {}).get("state", "-"), ""))
     if not private:
         lines.append((str(host.get("hostname") or "-") + "  WAN " + str(network.get("wan", {}).get("ip") or "-"), ""))
@@ -433,12 +439,18 @@ def dashboard_lines(data, width, height, now, half_blocks=True, private=True):
               metrics.get("vote_levels", {}).get("Inclusion", "unknown"), "Since launch")
     disk = min((d for d in host.get("disks",[]) if d.get("scope") == "host"),
                key=lambda d:d.get("free_pct") if d.get("free_pct") is not None else 101, default={})
-    table(1,0,"Host",[
+    host_rows = [
         ("CPU", fmt(host.get("cpu",{}).get("percent"),"%"),host.get("cpu",{}).get("level")),
         ("Memory",fmt(host.get("memory",{}).get("percent"),"%"),host.get("memory",{}).get("level")),
         ("Disk free",disk.get("free_label") or "-",disk.get("level")),
         ("Updates",fmt(updates.get("updates")),"notice" if updates.get("reboot") else ""),
-        ("Uptime",host.get("uptime_label") or "-","bold")])
+        ("Uptime",host.get("uptime_label") or "-","bold")]
+    io = host.get("disk_io", {})
+    if io.get("state") == "ready" and footprint[1][1] >= 9:
+        rates = f"{fmt(io['read_mbps'])}/{fmt(io['write_mbps'])}"
+        if len(rates) <= size - 17:
+            host_rows.insert(3, ("R/W MB/s", rates, ""))
+    table(1,0,"Host",host_rows)
     rows = [(k,fmt(votes.get(k),"%"),metrics.get("vote_levels", {}).get(k, "unknown")) for k in ("Source","Target","Head")]
     rows += [("Latest epoch",fmt(metrics.get("last_inclusion"),"%"),vote_level(metrics.get("last_inclusion"))),
              ("Missed 24h",(str(activity["missed"]) if private else f"{activity['missed']}/{activity['duties']}") if activity.get("samples") else "-",

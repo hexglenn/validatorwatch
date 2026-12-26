@@ -22,6 +22,7 @@ from app.health import UNKNOWN, cpu_level, disk_level, load_level, mem_level
 from app.text import format_bytes, format_uptime, short_error
 
 _LOCK = threading.Lock()
+_IO = {}
 _NET = {"at": None, "rx": 0, "tx": 0}
 
 _CHAIN_RELS = (
@@ -58,6 +59,7 @@ def _empty(error: str | None) -> dict:
         "memory": {"percent": None, "used_label": None, "total_label": None, "level": UNKNOWN},
         "load": {"m1": None, "m5": None, "m15": None, "cpu_count": None, "level": UNKNOWN},
         "disks": [],
+        "disk_io": {"state": "unavailable"},
         "network": {"rx_bps": None, "tx_bps": None},
     }
 
@@ -109,8 +111,54 @@ def _collect(settings: Settings) -> dict:
     cpus = _cpu_count(psutil.PROCFS_PATH)
     body["load"] = _load(psutil.PROCFS_PATH, cpus)
     body["disks"] = _disks(settings)
+    body["disk_io"] = disk_activity(Path(psutil.PROCFS_PATH), Path(root or "/") / "sys", time.monotonic())
     body["network"] = _net_rates()
     return body
+
+
+def disk_activity(proc, sysfs, now):
+    """Sample under the host lock. Nearby requests share a measurement."""
+    if _IO and 0 <= now - _IO["at"] < 2:
+        return _IO["result"]
+    try:
+        # /sys/block lists whole devices. Ignore partitions, memory disks
+        # and stacked devices (e.g. LVM or RAID) to count underlying I/O once.
+        devices = {d.name for d in (sysfs / "block").iterdir()
+                   if not d.name.startswith(("loop", "ram", "zram", "sr", "dm-", "md"))
+                   and not any((d / "slaves").iterdir())}
+        counters = {}
+        for line in (proc / "diskstats").read_text().splitlines():
+            fields = line.split()
+            if fields[2] in devices:
+                # Linux counts sectors in 512-byte units even on 4K disks.
+                counters[tuple(fields[:3])] = tuple(int(fields[i]) for i in (5, 9, 12))
+        if not counters:
+            raise ValueError("No disk counters")
+        with (proc / "stat").open() as stream:
+            cpu = list(map(int, stream.readline().split()[1:9]))
+        total, wait = sum(cpu), cpu[4]
+    except (OSError, IndexError, ValueError):
+        _IO.clear()
+        return {"state": "unavailable"}
+
+    result = {"state": "sampling"}
+    previous = _IO.get("counters", {})
+    if counters.keys() == previous.keys():
+        seconds = now - _IO["at"]
+        delta = [tuple(a-b for a, b in zip(current, previous[key]))
+                 for key, current in counters.items()]
+        # Reset after a reboot, hotplug or counter wrap. Never fabricate a
+        # zero or a spike. Busy time is the busiest disk, not a sum of disks.
+        if seconds > 0 and all(min(row) >= 0 for row in delta):
+            ticks, waiting = total - _IO["total"], wait - _IO["wait"]
+            scale = 512 / seconds / 1_000_000
+            result = dict(state="ready",
+                          read_mbps=round(sum(r for r, _, _ in delta)*scale, 2),
+                          write_mbps=round(sum(w for _, w, _ in delta)*scale, 2),
+                          busy=round(min(100, max(ms for _, _, ms in delta)/seconds/10), 1),
+                          iowait=round(100*waiting/ticks, 1) if 0 <= waiting <= ticks and ticks else None)
+    _IO.update(at=now, counters=counters, total=total, wait=wait, result=result)
+    return result
 
 
 def _read_text(path: str) -> str | None:

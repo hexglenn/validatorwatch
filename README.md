@@ -198,6 +198,10 @@ Each address gets an estimated time remaining and target date after one hour of 
 
 ## Duty history and disk forecasts
 
+**Disk activity** uses [Linux disk counters](https://docs.kernel.org/admin-guide/iostats.html) from the host. Read and write rates in MB/s combine whole drives, excluding partitions and stacked devices. RAID can write to multiple drives. The graph shows the percentage of time the busiest drive had I/O in progress. I/O wait is the host CPU time Linux attributes to waiting for I/O. Neither percentage measures how much throughput remains. The figures include all host workloads.
+
+Rates appear after two samples. Missing counters show as unavailable. In the terminal, **R/W MB/s** lists reads first and writes second when space permits. Press **D** for details on the large dashboard. No additional privileges or persistent data are required.
+
 Docker Compose enables background sampling even while the browser is closed. Open the dashboard to see brief celebrations for newly detected proposer selections and sync committee membership. Reduced motion settings are respected.
 
 Cumulative inclusion uses completed epochs since validator launch, falling back to full 320-second intervals of container uptime if the epoch count is missing. Intermediate readings are Notices. Unknown sample size suppresses inclusion alerts.
